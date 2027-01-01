@@ -110,7 +110,7 @@ jobs:
       - name: Reliability integration + recovery (real PostgreSQL)
         run: node --test dist/tests/reliability.integration.test.js
         working-directory: services/api
-      - name: GitHub live contract (optional; skipped unless GITHUB_TEST_TOKEN is set)
+      - name: GitHub live App contract (optional; skipped unless dedicated GITHUB_APP_TEST_* values are set)
         run: node --test dist/tests/github.live.test.js
         working-directory: services/api
       - name: Secret scan
