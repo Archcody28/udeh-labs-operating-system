@@ -539,4 +539,20 @@ The branch now defines an injected handoff contract in `githubInstallationFinali
 - Vault I/O is deliberately outside the database transaction. If vault storage fails, database finalization is not attempted. If database finalization fails after vault storage, the reservation and reference are retained for retry; the service does not revoke the secret because a lost database response can make commit outcome ambiguous. A reconciler must later clean up abandoned reservations safely.
 - The vault port must provide safe replacement semantics for the same reference on retry. Production must inject an approved KMS-backed implementation; no in-memory or environment-variable fallback is permitted.
 
-Deterministic tests cover secret/reference separation, stable idempotency identity, connected replay, vault failure, expired token rejection, and retry after database failure. These tests validate the domain contract only. A PostgreSQL reservation/commit adapter, migration, reconciliation worker, audit/outbox integration, and production composition-root wiring are still required before any integration can transition to connected through this path. The existing fail-closed `/connect` route remains disabled.
+Deterministic tests cover secret/reference separation, stable idempotency identity, connected replay, vault failure, expired token rejection, and retry after database failure. The PostgreSQL reservation/commit adapter and migration are now implemented as described in Section 15.11. Reconciliation and production composition-root wiring remain outstanding; the existing fail-closed `/connect` route remains disabled.
+
+
+### 15.11 PostgreSQL reservation and atomic finalization implementation
+
+Migration `025_github_connection_reservations.sql` and `PostgresGitHubConnectionFinalizationStore` implement the persistence port:
+
+- Reservation creation is idempotent per organization and SHA-256 key. The stored binding is checked on every replay; a key cannot be reused for a different actor, integration, version, or installation.
+- The reservation row is locked with `FOR UPDATE` during commit. The integration row is independently locked and must still be the same tenant's pending GitHub integration at the reserved version.
+- External account upsert, stable integration-credential reference upsert, optimistic pending-to-connected transition, reservation completion, append-only audit row, immutable domain event, and transactional outbox row all commit in one PostgreSQL transaction.
+- A connected replay returns the original account and credential reference. The database never receives the raw installation token; only the opaque vault reference and safe expiry/permission metadata are persisted.
+- A stale integration version or any downstream constraint failure rolls back the account, credential-reference row, state transition, reservation completion, audit, and outbox together.
+- The credential identity is stable per installation, and the migration enforces uniqueness of provider/credential-name rows to prevent duplicate references during safe retries.
+
+Real-PostgreSQL integration tests cover reservation replay, connected replay, tenant-scoped reservation identities, persistence of audit/domain-event/outbox records, and rollback on stale optimistic version. These tests do not establish that the external vault write and database transaction are a distributed atomic transaction; the workflow remains a recoverable saga.
+
+Still outstanding: a bounded reconciler for pending reservations and orphaned vault references, an approved production vault/KMS implementation with safe replacement and cleanup operations, production App configuration, and composition-root/callback-route wiring. Until those are complete, this adapter is not activated by the HTTP application and the existing fail-closed connect route remains the only exposed behavior.
