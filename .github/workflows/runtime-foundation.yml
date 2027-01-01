@@ -77,6 +77,9 @@ jobs:
       - name: Provider seam + GitHub adapter (deterministic, no live GitHub)
         run: node --test dist/tests/provider.unit.test.js dist/tests/github.unit.test.js
         working-directory: services/api
+      - name: GitHub App authentication contracts (deterministic, no credentials)
+        run: node --test dist/tests/githubAppAuth.unit.test.js
+        working-directory: services/api
       - name: Provider integration + security (real PostgreSQL)
         run: node --test dist/tests/provider.integration.test.js
         working-directory: services/api
