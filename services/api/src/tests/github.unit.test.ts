@@ -61,27 +61,33 @@ describe("github adapter", () => {
   });
 
   it("invalidates a token and retries a resource read once after 401", async () => {
-    let count = 0;
-    const a = adapter({});
+    let requestCount = 0;
+    let invalidationCount = 0;
     const transport = {
       request: async () => {
-        count++;
-        return count === 1
+        requestCount++;
+        return requestCount === 1
           ? { status: 401, headers: {}, body: {} }
           : { status: 200, headers: {}, body: { repositories: [] } };
       },
     };
     const retrying = new GitHubAdapter(
-      { appClient: { validateInstallation: async () => { throw new Error("unused"); } },
+      {
+        appClient: { validateInstallation: async () => { throw new Error("unused"); } },
         installationTokens: {
-          getInstallationToken: async () => ({ value: "replacement", expiresAt: new Date(Date.now() + 3_600_000), permissions: {} }),
-          invalidate: () => { /* deterministic fake */ },
-        } },
+          getInstallationToken: async () => ({
+            value: `token-${requestCount + 1}`,
+            expiresAt: new Date(Date.now() + 3_600_000),
+            permissions: {},
+          }),
+          invalidate: () => { invalidationCount++; },
+        },
+      },
       transport,
     );
     assert.deepEqual(await retrying.listRepositories("1"), []);
-    assert.equal(count, 2);
-    assert.equal(a.invalidations(), 0);
+    assert.equal(requestCount, 2);
+    assert.equal(invalidationCount, 1);
   });
 
   it("auth failure normalized when token unavailable", async () => {
