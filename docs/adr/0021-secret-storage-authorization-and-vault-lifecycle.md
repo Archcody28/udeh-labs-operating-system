@@ -504,7 +504,7 @@ A provider-neutral deployment choice is not required to implement the cryptograp
 - `githubAppAuth.ts`: an RS256 App JWT signer with bounded claims, an App-authenticated installation validator, an installation-token issuer with response/expiry validation, and a process-local expiry-aware token cache.
 - `GitHubAdapter`: separate App-authenticated installation validation from installation-token-authenticated resource requests. Resource requests attach the Bearer token; a 401 invalidates the cached token and permits one retry. The token is not included in provider results or error messages.
 - Deterministic tests for JWT claims/signature shape, invalid key configuration, App-authenticated installation lookup, installation identity mismatch, token issuance and expiry validation, cache invalidation, authenticated request headers, and bounded 401 retry.
-- The runtime-foundation workflow runs the new deterministic GitHub App authentication test file.
+- The runtime-foundation workflow runs the new deterministic GitHub App authentication test file. The optional live contract test now requires dedicated `GITHUB_APP_TEST_ID`, `GITHUB_APP_TEST_PRIVATE_KEY`, and `GITHUB_APP_TEST_INSTALLATION_ID` values; a personal access token is no longer treated as an App installation test.
 
 This is a contract implementation, not production activation. No App ID/private key is read from environment variables, no GitHub App adapter is registered by the production composition root, no production token issuer is configured, and no KMS/private-key provider has been selected.
 
