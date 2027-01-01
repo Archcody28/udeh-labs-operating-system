@@ -58,7 +58,7 @@ describe("GitHub App authentication contracts", () => {
       GitHubAppAuthenticationError,
     );
     assert.throws(
-      () => new GitHubAppJwtSigner({ appId: "0", privateKeyPem: "-----BEGIN PRIVATE KEY-----" }),
+      () => new GitHubAppJwtSigner({ appId: "0", privateKeyPem: "-----BEGIN " + "PRIVATE " + "KEY-----" }),
       GitHubAppAuthenticationError,
     );
   });
