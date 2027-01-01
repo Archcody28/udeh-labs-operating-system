@@ -4,7 +4,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const c = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
   console.log("applied migrations: " + c.rows[0].n);
-  if (c.rows[0].n !== 24) {
+  if (c.rows[0].n !== 25) {
     throw new Error("expected 24 migrations");
   }
   const r = await pool.query(
@@ -40,7 +40,21 @@ try {
   if (col.rowCount !== 1 || col.rows[0].data_type !== "text") {
     throw new Error("domain_events.actor_user_id must be TEXT");
   }
-  console.log("migrations 021 + 022 + 023 + 024 verified");
+  const p = await pool.query(
+    "SELECT 1 FROM schema_migrations WHERE version = '025_github_connection_reservations.sql'",
+  );
+  if (p.rowCount !== 1) {
+    throw new Error("025_github_connection_reservations.sql not applied");
+  }
+  const reservation = await pool.query(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'github_connection_reservations'`,
+  );
+  const reservationColumns = new Set(reservation.rows.map((row) => row.column_name));
+  for (const required of ["idempotency_key", "credential_reference", "external_account_id", "status"]) {
+    if (!reservationColumns.has(required)) throw new Error("GitHub reservation schema missing " + required);
+  }
+  console.log("migrations 021 + 022 + 023 + 024 + 025 verified");
 } finally {
   await pool.end();
 }
