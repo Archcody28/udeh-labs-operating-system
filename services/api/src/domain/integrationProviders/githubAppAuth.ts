@@ -143,7 +143,10 @@ export class GitHubAppClient {
           Accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2022-11-28",
         },
-        ...(method === "POST" ? { body: "{}" } : {}),
+        ...(method === "POST" ? {
+          "Content-Type": "application/json",
+          body: "{}",
+        } : {}),
       });
     } catch {
       throw new GitHubAppAuthenticationError("GitHub App request failed");
