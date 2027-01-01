@@ -48,7 +48,7 @@ jobs:
         working-directory: services/api
       - name: Migrate
         run: npm run migrate --prefix services/api
-      - name: Verify migrations (23 applied incl 021_billing, 022/023 notifications)
+      - name: Verify migrations (24 applied incl 021_billing, 022/023 notifications, 024 GitHub callback state)
         run: node scripts/verify-migrations.mjs
         working-directory: services/api
       - name: Integration tests (real PostgreSQL)
@@ -78,7 +78,7 @@ jobs:
         run: node --test dist/tests/provider.unit.test.js dist/tests/github.unit.test.js
         working-directory: services/api
       - name: GitHub App authentication contracts (deterministic, no credentials)
-        run: node --test dist/tests/githubAppAuth.unit.test.js
+        run: node --test dist/tests/githubAppAuth.unit.test.js dist/tests/githubInstallationConnection.unit.test.js
         working-directory: services/api
       - name: Provider integration + security (real PostgreSQL)
         run: node --test dist/tests/provider.integration.test.js
