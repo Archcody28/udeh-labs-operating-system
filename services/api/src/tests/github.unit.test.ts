@@ -116,7 +116,7 @@ describe("github adapter", () => {
     assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha256=deadbeef", secret: webhookSigningMaterial }), false);
     const good = "sha256=" + createHmac("sha256", webhookSigningMaterial).update(raw, "utf8").digest("hex");
     assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: good, secret: webhookSigningMaterial }), true);
-    assert.equal(verifyGitHubSignature(raw, good, secret), true);
+    assert.equal(verifyGitHubSignature(raw, good, webhookSigningMaterial), true);
   });
 
   it("webhook needs delivery id", async () => {
