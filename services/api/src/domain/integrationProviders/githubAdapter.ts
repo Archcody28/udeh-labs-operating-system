@@ -59,7 +59,7 @@ export class GitHubAdapter implements IntegrationProvider {
   constructor(private cfg: GitHubAdapterConfig, private tr?: ProviderTransport) {}
   private async call(inst: string, path: string) {
     if (!this.tr) throw new ProviderError({ provider: "github", failure: "provider_unavailable", message: "no github transport configured" });
-    if (!path.startsWith("/") || path.includes("..") || /^https?:\\/\\//i.test(path)) {
+    if (!path.startsWith("/") || path.includes("..") || path.includes("://")) {
       throw new ProviderError({ provider: "github", failure: "validation_failed", message: "unsafe provider path" });
     }
     for (let attempt = 0; attempt < 2; attempt++) {
