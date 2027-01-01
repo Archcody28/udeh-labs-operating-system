@@ -134,9 +134,17 @@ Unit tests alone are insufficient. Include repository integration tests against 
 8. Add unit, PostgreSQL integration, adversarial, failure-injection, and startup tests.
 9. Select and configure a production KMS in a separate accepted decision before production enablement.
 
-## 11. Open questions required for acceptance
+## 11. KMS provider decision and deployment dependency
 
-- Which production KMS provider and deployment identity model will be used?
+**Decision:** Keep the domain-facing KMS contract provider-neutral. Do not select or embed AWS KMS, Google Cloud KMS, Azure Key Vault, or another vendor in the domain or persistence layers at this stage.
+
+Repository evidence shows that no production hosting platform or deployment environment has been selected: `infra/README.md` describes the infrastructure boundary as documentation-only and says no environment exists yet; ADR 0012 explicitly leaves the deployment platform provider-neutral. Selecting a vendor before the hosting platform and workload identity model are known would create an unsupported infrastructure dependency.
+
+Implementation may define and test a narrow KMS adapter contract and deterministic test double. It must not claim production readiness or enable production secret storage until a separate accepted deployment/KMS decision selects the provider, region/residency, workload identity mechanism, key policy, recovery model, and operational ownership. Production startup must fail closed when that real provider is not configured. Static credentials embedded in source, images, or committed configuration are prohibited.
+
+## 12. Open questions required for acceptance
+
+- Which production KMS provider and deployment identity model will be used after the hosting platform is selected?
 - Are platform-scoped secrets required in the first release, and which platform principals may use them?
 - Which roles receive metadata-read, create, use, rotate, revoke, and delete permissions?
 - What are the retention, deletion, and expiry semantics?
