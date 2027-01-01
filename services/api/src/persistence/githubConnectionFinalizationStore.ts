@@ -127,6 +127,9 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
         `UPDATE github_connection_reservations
             SET status='connected', external_account_id=$3,
                 credential_expires_at=$4, permissions=$5::jsonb,
+                reconciliation_claim_token=NULL,
+                reconciliation_claimed_at=NULL,
+                reconciliation_lease_expires_at=NULL,
                 version=version+1, updated_at=now()
           WHERE id=$1 AND organization_id=$2 AND status='pending'`,
         [reservation.id, input.organizationId, accountId, input.credentialExpiresAt,
