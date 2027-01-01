@@ -19,38 +19,17 @@ describe("phase12 integration persistence", { skip: !hasDb } as never, () => {
     const ctx = { organizationId: org.id, actorId: "u-1", correlationId: "p12", principalType: "human" } as never;
     return { org, proj, ctx };
   }
-  it("lifecycle + optimistic concurrency + revocation", async () => {
+  it("GitHub connection fails closed until callback state and secure credential lifecycle exist", async () => {
     const { integrationService } = await import("../domain/integrationService.js");
     const { integrationLifecycle } = await import("../domain/integrationLifecycle.js");
-    const { registerGitHubAdapter } = await import("../domain/integrationProviders/githubAdapter.js");
-    const { clearProvidersForTests } = await import("../domain/integrationProvider.js");
-    clearProvidersForTests();
-    registerGitHubAdapter({
-      appClient: {
-        validateInstallation: async (installationId: string) => ({
-          installationId, accountId: "5", accountLogin: "acme", accountType: "Organization",
-        }),
-      },
-      installationTokens: {
-        getInstallationToken: async () => ({
-          value: "fixture-installation-token",
-          expiresAt: new Date(Date.now() + 3_600_000),
-          permissions: {},
-        }),
-        invalidate: () => { /* deterministic integration fixture */ },
-      },
-    }, {
-      request: async () => ({ status: 200, headers: {}, body: { repositories: [] } }),
-    });
     const { ctx } = await setup();
     const integ = await integrationService.create(ctx as never, "github", {}) as { id: string; version: number };
-    const connected = await integrationLifecycle.connect(ctx, integ.id, integ.version, "1") as { status: string; version: number };
-    assert.equal(connected.status, "connected");
-    await assert.rejects(() => integrationLifecycle.connect(ctx, integ.id, integ.version, "1"), /stale|terminal|provider/i);
-    const revoked = await integrationLifecycle.disconnect(ctx, integ.id, connected.version, "revoked") as { status: string };
-    assert.equal(revoked.status, "revoked");
-    await assert.rejects(() => integrationLifecycle.repositories(ctx, integ.id, "1"), /not connected|terminal/i);
-    clearProvidersForTests();
+    await assert.rejects(
+      () => integrationLifecycle.connect(ctx, integ.id, integ.version, "1"),
+      /disabled until callback state validation and secure credential lifecycle are implemented/,
+    );
+    const unchanged = await integrationService.get(ctx as never, integ.id) as { status: string };
+    assert.equal(unchanged.status, "pending");
   });
   it("cross-tenant mapping denied; delivery idempotent", async () => {
     const a = await setup();
