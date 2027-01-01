@@ -43,10 +43,10 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
       "UPDATE github_connection_reservations SET created_at=now()-interval '2 hours', updated_at=now()-interval '2 hours' WHERE organization_id=$1 AND idempotency_key=$2",
       [ctx.organizationId, idempotencyKey],
     );
-    return { pool, organizationId: ctx.organizationId, idempotencyKey, credentialReference };
+    return { pool, organizationId: ctx.organizationId, integrationId: integration.id, idempotencyKey, credentialReference };
   }
 
-  it("claims stale reservations exclusively across concurrent workers and releases only its own lease", async () => {
+  it("claims stale reservations exclusively, recovers expired leases, and audits each transition", async () => {
     const { PostgresGitHubConnectionReconciliationRepository } = await import("../persistence/githubConnectionReconciliationRepository.js");
     const a = await createReservation(1);
     const b = await createReservation(2);
@@ -67,10 +67,19 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     assert.equal(released, 1);
     const next = await repository.claimStalePending({ olderThan: cutoff, limit: 1, leaseMs: 60_000 });
     assert.equal(next.items.length, 1);
-    assert.equal(next.items[0].credentialReference,
-      claimA.items[0].credentialReference);
+    assert.equal(next.items[0].credentialReference, claimA.items[0].credentialReference);
+
+    await a.pool.query(
+      "UPDATE github_connection_reservations SET reconciliation_lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND idempotency_key=$2",
+      [a.organizationId, a.idempotencyKey],
+    );
+    const recovered = await repository.claimStalePending({ olderThan: cutoff, limit: 1, leaseMs: 60_000 });
+    assert.equal(recovered.items.length, 1);
+    assert.equal(recovered.items[0].credentialReference, a.credentialReference);
+
+    assert.equal(await repository.releaseClaim(recovered.claimToken), 1);
     assert.equal(await repository.releaseClaim(claimB.claimToken), 1);
-    assert.equal(await repository.releaseClaim(next.claimToken), 1);
+    assert.equal(await repository.releaseClaim(next.claimToken), 0);
 
     for (const item of [a, b]) {
       const state = await item.pool.query(
@@ -80,6 +89,24 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
       assert.equal(state.rows[0].reconciliation_claim_token, null);
       assert.ok(Number(state.rows[0].reconciliation_attempt_count) >= 1);
     }
+
+    const events = await a.pool.query(
+      "SELECT event_type, count(*)::int AS count FROM github_reconciliation_audit_events WHERE reservation_id IN (SELECT id FROM github_connection_reservations WHERE organization_id IN ($1,$2)) GROUP BY event_type",
+      [a.organizationId, b.organizationId],
+    );
+    const counts = new Map(events.rows.map((row) => [row.event_type, Number(row.count)]));
+    assert.equal(counts.get("claim_acquired"), 3);
+    assert.equal(counts.get("lease_reclaimed"), 1);
+    assert.equal(counts.get("claim_released"), 3);
+
+    const summary = await repository.getOperationalSummary({ since: new Date(Date.now() - 60_000) });
+    assert.ok(summary.claimAcquired >= 3);
+    assert.ok(summary.leaseReclaimed >= 1);
+    assert.ok(summary.claimReleased >= 3);
+    assert.ok(summary.pendingReservations >= 2);
+    assert.ok(summary.oldestPendingAt);
+    assert.equal("credentialReference" in summary, false);
+    assert.equal("installationId" in summary, false);
   });
 
   it("validates bounded lease durations and claim tokens", async () => {
@@ -90,5 +117,6 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
       /lease must be between/,
     );
     await assert.rejects(() => repository.releaseClaim("not-a-uuid"), /claim token is required/);
+    await assert.rejects(() => repository.getOperationalSummary({ since: new Date("invalid") }), /valid reconciliation cutoff/);
   });
 });
