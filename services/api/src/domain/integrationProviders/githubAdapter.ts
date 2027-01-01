@@ -7,10 +7,13 @@ import {
   IntegrationProvider, ProviderAccount, ProviderError, ProviderIdentity,
   ProviderRepository, ProviderTransport, ProviderWebhookEnvelope, registerProvider,
 } from "../integrationProvider.js";
+import type { GitHubAppClient, InstallationTokenProvider } from "./githubAppAuth.js";
 
 export interface GitHubAdapterConfig {
-  apiBaseUrl: string;
-  resolveInstallationToken: (installationId: string) => Promise<string>;
+  /** App-authenticated operations: installation lookup and token issuance. */
+  appClient: Pick<GitHubAppClient, "validateInstallation">;
+  /** Installation-authenticated resource operations; never exposes tokens to callers. */
+  installationTokens: InstallationTokenProvider;
 }
 
 export interface GhRepo {
@@ -56,34 +59,58 @@ export class GitHubAdapter implements IntegrationProvider {
   constructor(private cfg: GitHubAdapterConfig, private tr?: ProviderTransport) {}
   private async call(inst: string, path: string) {
     if (!this.tr) throw new ProviderError({ provider: "github", failure: "provider_unavailable", message: "no github transport configured" });
-    let tok = "";
-    try { tok = await this.cfg.resolveInstallationToken(inst); } catch { tok = ""; }
-    if (!tok) throw new ProviderError({ provider: "github", failure: "authentication_failed", message: "github installation authentication failed" });
-    void tok;
-    if (!path.startsWith("/") || path.includes("..") || /^https?:\/\//i.test(path)) {
+    if (!path.startsWith("/") || path.includes("..") || /^https?:\\/\\//i.test(path)) {
       throw new ProviderError({ provider: "github", failure: "validation_failed", message: "unsafe provider path" });
     }
-    let res;
-    try { res = await this.tr.request(path, { method: "GET" }); }
-    catch { throw new ProviderError({ provider: "github", failure: "retryable_transport", message: "github transport failure", retryable: true }); }
-    if (res.status !== 200) throw toProviderError(res.status);
-    return res;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let token;
+      try { token = await this.cfg.installationTokens.getInstallationToken(inst); }
+      catch {
+        throw new ProviderError({ provider: "github", failure: "authentication_failed", message: "github installation authentication failed" });
+      }
+      let res;
+      try {
+        res = await this.tr.request(path, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token.value}`,
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+          },
+        });
+      } catch {
+        throw new ProviderError({ provider: "github", failure: "retryable_transport", message: "github transport failure", retryable: true });
+      }
+      if (res.status === 401 && attempt === 0) {
+        this.cfg.installationTokens.invalidate(inst);
+        continue;
+      }
+      if (res.status !== 200) throw toProviderError(res.status);
+      return res;
+    }
+    throw new ProviderError({ provider: "github", failure: "authentication_failed", message: "github installation authentication failed" });
   }
   async resolveInstallation(input: { installationId: string }): Promise<ProviderAccount> {
-    const res = await this.call(input.installationId, `/app/installations/${encodeURIComponent(input.installationId)}`);
-    const b = res.body as { id?: number; account?: { id?: number; login?: string; type?: string } };
-    if (!b || typeof b !== "object" || !b.account?.login) throw new ProviderError({ provider: "github", failure: "validation_failed", message: "malformed github installation payload" });
-    return { provider: "github", installationId: String(b.id ?? input.installationId), accountId: String(b.account.id ?? ""), accountLogin: String(b.account.login), accountType: String(b.account.type ?? "Organization"), displayName: String(b.account.login) };
+    let installation;
+    try { installation = await this.cfg.appClient.validateInstallation(input.installationId); }
+    catch {
+      throw new ProviderError({ provider: "github", failure: "authentication_failed", message: "github App installation validation failed" });
+    }
+    return {
+      provider: "github",
+      installationId: installation.installationId,
+      accountId: installation.accountId,
+      accountLogin: installation.accountLogin,
+      accountType: installation.accountType,
+      displayName: installation.accountLogin,
+    };
   }
   async getAuthenticatedIdentity(): Promise<ProviderIdentity> {
-    if (!this.tr) throw new ProviderError({ provider: "github", failure: "provider_unavailable", message: "no github transport configured" });
-    let res;
-    try { res = await this.tr.request("/user", { method: "GET" }); }
-    catch { throw new ProviderError({ provider: "github", failure: "retryable_transport", message: "github transport failure", retryable: true }); }
-    if (res.status !== 200) throw toProviderError(res.status);
-    const b = res.body as { id?: number; login?: string; name?: string; email?: string };
-    if (!b?.login || b.id == null) throw new ProviderError({ provider: "github", failure: "validation_failed", message: "malformed github identity" });
-    return { provider: "github", externalUserId: String(b.id), login: String(b.login), displayName: b.name ?? null, email: b.email ?? null };
+    throw new ProviderError({
+      provider: "github",
+      failure: "authorization_failed",
+      message: "human GitHub identity requires a separate OAuth credential",
+    });
   }
   async validateInstallationAccess(id: string): Promise<boolean> {
     try { await this.resolveInstallation({ installationId: id }); return true; }
