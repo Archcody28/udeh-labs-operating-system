@@ -25,10 +25,22 @@ describe("phase12 integration persistence", { skip: !hasDb } as never, () => {
     const { registerGitHubAdapter } = await import("../domain/integrationProviders/githubAdapter.js");
     const { clearProvidersForTests } = await import("../domain/integrationProvider.js");
     clearProvidersForTests();
-    registerGitHubAdapter({ apiBaseUrl: "https://api.github.test", resolveInstallationToken: async () => "tok" }, {
-      request: async (p: string) => p.startsWith("/app/installations")
-        ? { status: 200, headers: {}, body: { id: 1, account: { id: 5, login: "acme", type: "Organization" } } }
-        : { status: 404, headers: {}, body: {} },
+    registerGitHubAdapter({
+      appClient: {
+        validateInstallation: async (installationId: string) => ({
+          installationId, accountId: "5", accountLogin: "acme", accountType: "Organization",
+        }),
+      },
+      installationTokens: {
+        getInstallationToken: async () => ({
+          value: "fixture-installation-token",
+          expiresAt: new Date(Date.now() + 3_600_000),
+          permissions: {},
+        }),
+        invalidate: () => { /* deterministic integration fixture */ },
+      },
+    }, {
+      request: async () => ({ status: 200, headers: {}, body: { repositories: [] } }),
     });
     const { ctx } = await setup();
     const integ = await integrationService.create(ctx as never, "github", {}) as { id: string; version: number };
