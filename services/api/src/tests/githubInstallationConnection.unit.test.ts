@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ConflictError, ValidationError } from "../domain/errors.js";
 import { GitHubInstallationConnectionService } from "../domain/githubInstallationConnection.js";
+import type { TenantContext } from "../domain/tenancy.js";
 import type { GitHubInstallationStateRecord, GitHubInstallationStateStore } from "../persistence/githubInstallationStateRepository.js";
 
 const STATE = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO_123456789";
@@ -40,7 +41,7 @@ function fixture(options: {
     options.now ?? (() => Date.parse("2027-01-01T00:00:00.000Z")),
     () => STATE,
   );
-  const ctx = { organizationId: "org-1", actorId: "user-1", principalType: "human", correlationId: "cid-1" };
+  const ctx: TenantContext = { organizationId: "org-1", actorId: "user-1", principalType: "human", correlationId: "cid-1" };
   return { states, service, ctx };
 }
 
