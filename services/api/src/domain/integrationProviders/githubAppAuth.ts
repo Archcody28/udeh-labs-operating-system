@@ -88,6 +88,9 @@ export class GitHubAppClient {
       `/app/installations/${encodeURIComponent(installationId)}`,
       "GET",
     );
+    if (!response || typeof response !== "object") {
+      throw new GitHubAppAuthenticationError("malformed GitHub installation response");
+    }
     const body = response as {
       id?: number;
       account?: { id?: number; login?: string; type?: string };
@@ -108,13 +111,17 @@ export class GitHubAppClient {
 
   async createInstallationToken(installationId: string): Promise<InstallationAccessToken> {
     if (!validId(installationId)) throw new GitHubAppAuthenticationError("invalid installation ID");
-    const response = await this.request(
+    const raw = await this.request(
       `/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
       "POST",
-    ) as { token?: string; expires_at?: string; permissions?: Record<string, string> };
+    );
+    if (!raw || typeof raw !== "object") {
+      throw new GitHubAppAuthenticationError("malformed GitHub installation token response");
+    }
+    const response = raw as { token?: string; expires_at?: string; permissions?: Record<string, string> };
     const expiry = typeof response.expires_at === "string" ? Date.parse(response.expires_at) : NaN;
     if (
-      typeof response.token !== "string" || response.token.length === 0 ||
+      typeof response.token !== "string" || response.token.trim().length === 0 ||
       !Number.isFinite(expiry) || expiry <= this.now()
     ) {
       throw new GitHubAppAuthenticationError("malformed or expired GitHub installation token response");
