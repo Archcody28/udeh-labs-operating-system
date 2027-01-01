@@ -2,7 +2,7 @@ name: runtime-foundation
 
 on:
   push:
-    branches: [main]
+    branches: [main, stage-4e-13-secret-vault-architecture]
   pull_request:
     branches: [main]
 
