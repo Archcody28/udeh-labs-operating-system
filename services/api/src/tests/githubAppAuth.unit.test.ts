@@ -93,6 +93,7 @@ describe("GitHub App authentication contracts", () => {
     assert.equal(f.calls[0].method, "POST");
     assert.equal(f.calls[0].path, "/app/installations/77/access_tokens");
     assert.equal(f.calls[0].body, "{}");
+    assert.equal(f.calls[0].headers["Content-Type"], "application/json");
     assert.match(f.calls[0].headers.Authorization, /^Bearer /);
   });
 
