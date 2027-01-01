@@ -75,3 +75,6 @@ stakeholder review resolves them.
 | 0009  | Authentication/login/onboarding overlap | Proposed |
 | 0010  | Repeated dashboards/interfaces | Proposed |
 | 0018  | Autonomous Engineering Architecture | Accepted |
+| 0019  | Integrations Foundation | Accepted |
+| 0020  | Provider Seam + GitHub Adapter | Accepted |
+| 0021  | Secret Storage, Authorization, and Vault Lifecycle | Proposed |
