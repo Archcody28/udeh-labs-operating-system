@@ -404,3 +404,95 @@ The following choices cannot be made responsibly from the current repository bec
 - exact proof rotation and emergency revocation procedures.
 
 These are deployment and operational decisions. The provider-neutral contract above is the stable application boundary until those facts are known.
+
+## 15. GitHub App credential lifecycle (corrected)
+
+This section resolves the GitHub credential-acquisition question for the first integration consumer. It supersedes any implication in ADR 0020 or earlier sections of this ADR that an installation ID is itself a credential, that a long-lived installation token should be stored as the integration's durable secret, or that a single installation-token resolver is sufficient for every GitHub API endpoint.
+
+### 15.1 Credential classes and ownership
+
+A GitHub App integration has distinct identity and credential classes:
+
+- **GitHub App ID:** public application identifier; configuration, not a secret.
+- **GitHub App private key:** long-lived signing credential used only by the server-side App authenticator to create short-lived App JWTs. Treat it as a platform-scoped secret, not an organization-owned installation credential.
+- **Installation ID:** provider-issued identifier for an installation. It is not secret material and must never be stored in the vault or represented as a token.
+- **Installation access token:** short-lived bearer credential minted for one installation. It is runtime credential material, not a durable integration credential. GitHub documents a one-hour expiry; do not persist it as the long-lived integration secret.
+- **Webhook secret:** separate signing secret used only to verify webhook deliveries. It is not an API access token and must not be reused as one.
+
+The platform GitHub App private key must be provisioned through the eventual platform secret/KMS boundary. It must not be supplied by an organization administrator through integration config, returned by an API, or exposed to an agent. Because no production hosting platform or KMS has been selected, no production private-key loading implementation is authorized yet.
+
+### 15.2 Installation authorization and token issuance
+
+The connection workflow must prove that the selected installation belongs to the configured GitHub App and that the initiating UdehLabs organization intended to connect it.
+
+1. Begin a GitHub App installation flow from an authenticated, authorized UdehLabs user. Create a high-entropy, short-lived, single-use state value bound server-side to the initiating user, organization, integration, and expiry. Validate state on return; never accept an installation ID alone as proof of user intent.
+2. Receive the installation ID from GitHub's installation callback/setup flow. Treat all callback parameters as untrusted until validated.
+3. The server-side GitHub App authenticator creates a short-lived App JWT using the configured App ID and private key.
+4. Use that App JWT to call `GET /app/installations/{installation_id}` and validate that GitHub recognizes the installation for this App. GitHub's endpoint documentation explicitly requires a JWT; an installation access token is not accepted for this endpoint.
+5. Use the App JWT to call `POST /app/installations/{installation_id}/access_tokens`. Request only the repository IDs and permissions needed by the approved UdehLabs integration capability where the API permits narrowing. Validate the response shape, token, permissions, and expiry before accepting it.
+6. Persist only the installation ID, normalized account/installation metadata, credential reference if one is actually required by the selected secret architecture, and lifecycle/version metadata. Do not persist the returned installation access token as a durable credential.
+7. Complete the UdehLabs integration state transition and audit record only after the installation has been verified and token issuance has succeeded. The installation ID alone must not move an integration to connected.
+
+The GitHub App JWT is for App-authenticated endpoints such as installation lookup and installation-token creation. The installation access token is for installation-authorized resource API calls. These credentials are not interchangeable.
+
+### 15.3 Runtime token use and renewal
+
+- The GitHub adapter must acquire an installation access token through a dedicated App-authentication/token-issuer contract, then attach it to every installation-authorized provider request as `Authorization: Bearer <installation-token>`.
+- The adapter must not discard the resolved token. The provider transport contract must support authenticated requests without exposing token material outside the adapter/token issuer boundary.
+- The installation token may be held in a bounded process-local cache keyed by installation ID until shortly before its provider-reported expiry. The cache is an optimization only: cache misses and expired entries must mint a fresh token. Never assume a fixed token length or hard-code a one-hour cache duration when the response supplies `expires_at`.
+- On an authentication failure, invalidate the cached token and permit at most one controlled re-mint/retry for an otherwise safe read. Do not loop indefinitely or retry authorization failures.
+- On disconnect/revocation, mark the integration unavailable immediately and invalidate process-local cached tokens. Provider-side token revocation, if implemented, is a separate external operation with recoverable failure handling; local authorization must not depend on it succeeding.
+- Do not log, audit, serialize, return, or include tokens in thrown errors. Never include them in provider response objects, metrics labels, tracing attributes, snapshots, or agent results.
+- If process-local caching is later replaced by distributed caching, that cache becomes a sensitive credential store and must receive a separate threat-model and storage decision. Do not introduce it implicitly.
+
+### 15.4 Provider contract and endpoint separation
+
+The implementation must distinguish App-authenticated operations from installation-authenticated operations. A single callback named `resolveInstallationToken` is not a complete authentication design.
+
+The GitHub-specific adapter boundary should have explicit responsibilities equivalent to:
+
+- an App authenticator that signs/obtains an App JWT and validates an installation using App-authenticated endpoints;
+- an installation-token issuer that exchanges the App JWT plus installation ID for a validated, expiring installation token;
+- an installation API transport that attaches the installation token to allowed resource requests;
+- a narrow provider adapter that normalizes only the provider data required by the domain.
+
+Do not move GitHub JWT signing, private-key handling, token response parsing, or GitHub authorization headers into the provider-neutral domain interface. Do not let callers provide arbitrary authorization headers or raw tokens. App-level endpoints must use App JWT; installation resource endpoints must use installation tokens. Operations that require user-to-server OAuth identity must be modeled separately rather than pretending an installation token represents a human user.
+
+The existing `getAuthenticatedIdentity()` method must be reviewed before it is used in production: a GitHub App installation identity is not the same thing as an authenticated human `/user` identity. Keep it unavailable or give it a correctly typed, separately authenticated meaning until the product actually requires that capability.
+
+### 15.5 Required correction to the current implementation
+
+The inspected branch currently has these concrete defects:
+
+- `integrationLifecycle.connect()` accepts a caller-provided installation ID, calls `validateInstallationAccess()`, and writes the literal string `installation:<id>` into `SecretVault`.
+- `GitHubAdapter.call()` invokes `resolveInstallationToken()`, but discards the token and sends the provider request without an `Authorization` header.
+- `GitHubAdapter.resolveInstallation()` calls `GET /app/installations/{id}` through the same path that obtains an installation token. GitHub documents this endpoint as requiring an App JWT, not an installation token.
+- The runtime configuration and server composition root contain no GitHub App ID/private-key configuration, App JWT signer, token issuer, or production secret-provider initialization.
+- The optional live GitHub test only checks that `GITHUB_TEST_TOKEN` exists; it does not exercise an authenticated installation request.
+
+Therefore, the current GitHub integration is not an authenticated GitHub App installation integration. Existing deterministic adapter tests prove normalization and error mapping only; they do not prove authenticated transport.
+
+### 15.6 Implementation gate and acceptance tests
+
+Do not wire the current placeholder into the vault or mark GitHub integration production-ready. Implement in this order after the platform secret/KMS and deployment identity decisions are accepted:
+
+1. Define App-authentication, installation-token-issuance, and installation-transport contracts with no raw-token exposure to domain callers.
+2. Implement App JWT creation with correct issuer, time bounds, signing key handling, and tests; keep the private key platform-scoped.
+3. Implement installation ownership validation using App JWT.
+4. Implement installation-token creation and strict response/expiry validation.
+5. Implement authenticated transport and prove every installation resource request carries the correct Bearer token.
+6. Replace caller-supplied installation-ID connection with a state-bound installation callback and tenant/integration binding.
+7. Store installation metadata only; add bounded expiring token caching and invalidation.
+8. Integrate the resulting credential-use path with the verified service identity and per-secret grant architecture from Sections 13–14 only when the platform secret boundary is available.
+9. Add deterministic tests for wrong App, wrong installation, invalid state, replayed state, missing/expired token, token expiry refresh, auth header propagation, no token leakage, revocation, and cross-tenant installation binding.
+10. Add an opt-in live contract test using a dedicated test GitHub App and installation. A personal PAT is not a substitute for an App installation token test.
+
+Until these gates pass, GitHub connection must fail closed rather than persisting an installation-ID placeholder or pretending provider access succeeded.
+
+### 15.7 External protocol references
+
+The flow above follows GitHub's official documentation:
+
+- [Authenticating as a GitHub App installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation) — App JWT, installation access-token generation, Bearer use, and token expiry.
+- [GitHub REST API: Apps endpoints](https://docs.github.com/en/rest/apps/apps) — the installation lookup endpoint requires a JWT; installation-token creation is a separate App-authenticated endpoint.
+
