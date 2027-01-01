@@ -20,7 +20,9 @@ CREATE TRIGGER trg_github_reconciliation_audit_truncate_immutable
   BEFORE TRUNCATE ON github_reconciliation_audit_events
   FOR EACH STATEMENT EXECUTE FUNCTION forbid_github_reconciliation_audit_mutation();
 
--- Keep normal application writes and reads as configured by existing grants,
--- while explicitly removing destructive privileges from the runtime role.
+-- The runtime repository needs read access for operational summaries and
+-- insert access for transactional audit events. It must never mutate history.
+GRANT SELECT, INSERT
+  ON TABLE github_reconciliation_audit_events TO udehlabs_app;
 REVOKE UPDATE, DELETE, TRUNCATE
   ON TABLE github_reconciliation_audit_events FROM udehlabs_app;
