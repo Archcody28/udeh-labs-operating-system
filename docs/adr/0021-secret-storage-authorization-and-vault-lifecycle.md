@@ -245,3 +245,162 @@ Add tests proving that:
 - audit records identify the verified service actor and contain no plaintext or token material.
 
 Until the deployment identity verifier and grant enforcement are implemented and tested, `secret.use` remains disabled. The current in-process `system` label is not an interim substitute.
+
+## 14. Provider-neutral service identity and secret-use contracts
+
+This section defines the application contract, not a selected wire protocol or production implementation. It is intentionally independent of AWS, Azure, Google Cloud, a particular container platform, or a particular mTLS library.
+
+### 14.1 Separate identity types
+
+Do not overload `AuthPrincipal` for service workloads. It is currently a user-session principal and is issued by the human authentication path. Keep it for human and agent authorization. Introduce a distinct service identity model when implementation begins:
+
+```ts
+type ServiceIdentity = {
+  id: string;                 // stable server-registered identity ID
+  organizationId: string;     // tenant binding established by verifier/registry
+  workload: string;           // registered workload name, not caller authority
+  status: "active" | "revoked";
+  authenticatedAt: string;
+  expiresAt: string;
+  proofType: string;          // verifier's normalized mechanism identifier
+  proofId: string;            // safe assertion/certificate identifier; never raw proof
+};
+
+type VerifiedServiceIdentity = {
+  readonly identity: ServiceIdentity;
+  // Runtime-created evidence; never accepted from request JSON or persisted as authority.
+  readonly verification: unique symbol;
+};
+```
+
+The sample is conceptual. A TypeScript symbol or branded type is compile-time plumbing only; it is not cryptographic proof and does not defend against arbitrary malicious code in the same process. Runtime construction must be confined to the verifier/composition boundary, and all authoritative identity fields must be loaded or checked against trusted registration data.
+
+A service identity is organization-bound in this initial design. One workload that serves multiple organizations must authenticate once and obtain a distinct, explicitly tenant-bound authorization context for each operation. A caller must not choose or switch the organization merely by changing a request field. Platform-level workloads and platform secrets require a separately designed platform identity and policy; do not represent them as organization services with a null tenant.
+
+### 14.2 Verifier interface
+
+The implementation should expose a narrow provider-neutral contract equivalent to:
+
+```ts
+interface ServiceIdentityVerifier {
+  verify(input: ServiceProofInput): Promise<VerifiedServiceIdentity>;
+}
+
+type ServiceProofInput = {
+  request: IncomingMessage;
+  audience: string;
+  correlationId: string;
+};
+```
+
+The concrete `ServiceProofInput` must be adapted to the selected mechanism. The interface must not require raw credentials to be copied into logs, audit metadata, domain events, or general-purpose application objects. If the mechanism uses a certificate, assertion, or platform token, validate its issuer/trust chain, audience, subject/workload binding, tenant binding, expiry, and replay protections as applicable. Then resolve the stable identity against the service registry and reject inactive or mismatched registrations.
+
+The verifier must:
+- fail closed on missing, malformed, expired, untrusted, wrong-audience, replayed, or revoked proof;
+- reject identity claims that do not match the registered service identity and organization;
+- use bounded clock-skew rules and short-lived proof where the selected mechanism supports it;
+- avoid accepting a caller-selected service ID as proof;
+- return only normalized identity metadata, never the raw credential;
+- be injected once by the application composition root and have no public runtime replacement setter;
+- expose a deterministic fake only in tests, with production configuration rejecting test verifiers.
+
+The HTTP request adapter is only one possible proof transport. Internal workers may use a different verifier adapter appropriate to their deployment identity. Do not forward an end-user session token as service proof.
+
+### 14.3 Consumer-grant and authorization interfaces
+
+Use separate interfaces for persistence and policy evaluation. Conceptually:
+
+```ts
+type SecretUseRequest = {
+  secretId: string;
+  purpose: string;
+  operation: "use";
+};
+
+interface ServiceIdentityRepository {
+  findActive(identityId: string): Promise<ServiceIdentity | null>;
+}
+
+interface SecretConsumerGrantRepository {
+  findMatchingActive(input: {
+    organizationId: string;
+    secretId: string;
+    serviceIdentityId: string;
+    purpose: string;
+    operation: "use";
+    now: Date;
+  }): Promise<SecretConsumerGrant | null>;
+}
+
+interface SecretUseService {
+  withSecret<T>(
+    service: VerifiedServiceIdentity,
+    request: SecretUseRequest,
+    consume: (plaintext: string) => Promise<T>
+  ): Promise<T>;
+}
+```
+
+These are contract sketches, not code to copy without adapting to the repository's TypeScript conventions. The repository implementations must tenant-scope every query and verify that the secret belongs to the same organization as the verified service identity. The grant lookup must match all fields exactly and check both grant and secret status. The service must not accept a caller-created grant or a raw organization ID as authorization evidence.
+
+The callback form is preferred over returning plaintext to general application code. It does not create a sandbox, but it narrows the intended exposure and discourages accidental serialization or long-lived storage. Consumers must not return plaintext, include it in thrown errors, attach it to telemetry, or pass it to AI tools.
+
+### 14.4 Required authorization sequence
+
+The secret-use path must follow this order:
+
+1. Verify the workload proof and audience.
+2. Resolve the registered service identity and confirm it is active and tenant-bound.
+3. Validate the requested purpose and operation against a strict allowlist for that consumer.
+4. Load the secret metadata and matching active grant using organization, secret, identity, purpose, operation, and validity predicates.
+5. Reject if the secret or grant is inactive, expired, mismatched, or outside scope.
+6. Append a durable, redacted authorization-attempt audit record. If the audit write fails, do not release plaintext.
+7. Retrieve encrypted material and unwrap/decrypt outside any open PostgreSQL transaction.
+8. Recheck authoritative secret/grant revocation state immediately before invoking the consumer callback. This final check defines the authorization point for the use operation; an operation already authorized at that point may complete if a revocation commits afterward, while every later operation must be denied.
+9. Invoke the narrowly scoped consumer callback. Do not expose the plaintext in the callback result, audit metadata, logs, or response.
+10. Record a safe completion/failure outcome. Failure to write the required pre-release audit record must always deny release; failure to write a post-operation outcome must raise an operational alert and leave the pre-release attempt record intact.
+
+Do not hold a database transaction open across KMS or provider calls. The final recheck narrows the revocation race without pretending a database transaction can atomically cover an external KMS call. Document and test this authorization-point behavior explicitly.
+
+### 14.5 Service registration and grant lifecycle
+
+Service registration is an administrative control-plane operation, not a self-service action by an unverified workload. A service identity record must be created through a trusted provisioning process and include its organization, stable workload identity, accepted proof binding, status, and lifecycle timestamps. The provisioning mechanism is still deployment-dependent and remains an open decision.
+
+For the first implementation:
+- no public API creates a service identity;
+- no wildcard service registration or organization-wide secret grant;
+- grant creation and revocation are human control-plane operations subject to the proposed owner-only policy and step-up requirement where applicable;
+- grant creation requires the target service to be active and registered to the same organization as the secret;
+- grant revocation is a durable status change and must be checked on every secret use;
+- service revocation invalidates all its grants for subsequent uses;
+- identity proof rotation/rebinding must be an explicit audited lifecycle operation, not an implicit update during authentication;
+- no service identity may be silently recreated under the same ID after revocation.
+
+The database design must use foreign keys and uniqueness constraints to prevent cross-organization references and duplicate active registrations for the same proof binding. Exact table and index definitions belong in the implementation design after the verifier mechanism and service lifecycle are agreed.
+
+### 14.6 First implementation boundary
+
+Do not implement a generic service-to-service authentication platform as part of the first vault slice. Implement only what the selected first consumer requires:
+
+- one registered service identity;
+- one verifier adapter for the chosen deployment trust mechanism;
+- one organization-scoped secret consumer grant;
+- one exact purpose string and operation;
+- one provider operation that consumes the credential through `SecretUseService`;
+- one audited revocation path;
+- adversarial tests for the identity, tenant, grant, purpose, and revocation boundaries.
+
+The first consumer should be the GitHub integration runtime only after the installation-token acquisition flow is corrected. The current adapter's discarded token and the lifecycle's installation-ID placeholder must be fixed as separate integration correctness work; they must not be hidden by the vault abstraction.
+
+### 14.7 Decisions intentionally deferred
+
+The following choices cannot be made responsibly from the current repository because no production hosting platform or workload trust configuration is selected:
+
+- workload identity proof protocol and issuer;
+- audience naming and trust-root distribution;
+- whether API and worker run in one process, separate processes, or separate deployments;
+- service registration/provisioning operator and recovery process;
+- platform-scoped identity and secret authorization;
+- exact proof rotation and emergency revocation procedures.
+
+These are deployment and operational decisions. The provider-neutral contract above is the stable application boundary until those facts are known.
