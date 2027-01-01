@@ -2,9 +2,8 @@
 import { TenantContext } from "./tenancy.js";
 import { ValidationError, NotFoundError } from "./errors.js";
 import { ForbiddenError } from "./authorization.js";
-import { getProvider } from "./integrationProvider.js";
 import { integrationRepository } from "../persistence/integrationRepository.js";
-import { saveCredentialRef, upsertAccount, upsertResource, listAccounts } from "../persistence/integrationRefs.js";
+import { upsertResource, listAccounts } from "../persistence/integrationRefs.js";
 import { secretVault } from "./integrationSecrets.js";
 import { withTransaction, getPool } from "../persistence/db.js";
 import { AuditRepository } from "../persistence/auditRepository.js";
@@ -14,24 +13,17 @@ import { publishDomainEvent } from "./domainEvents.js";
 const audits = new AuditRepository();
 
 export const integrationLifecycle = {
-  async connect(ctx: TenantContext, id: string, version: number, installationId: string) {
-    const cur = await integrationRepository.find(ctx, id);
-    if (!cur) throw new ForbiddenError("integration not found");
-    if (TERMINAL.has(cur.status)) throw new ForbiddenError("integration is terminal");
+  async connect(_ctx: TenantContext, id: string, _version: number, installationId: string) {
+    if (!id) throw new ValidationError("integration id required");
     if (!installationId) throw new ValidationError("installationId required");
-    const provider = getProvider(cur.kind);
-    if (!(await provider.validateInstallationAccess(installationId))) throw new ForbiddenError("provider authorization failed");
-    const acct = await provider.resolveInstallation({ installationId });
-    const out = await withTransaction(async (tx) => {
-      const moved = await integrationRepository.transition(ctx, id, version, cur.status === "pending" ? "connected" : "active", tx);
-      const ref = `integration:${id}:installation-token`;
-      await secretVault().put(ref, `installation:${installationId}`);
-      await saveCredentialRef(id, cur.kind, "installation-token", ref, tx);
-      const acc = await upsertAccount(id, cur.kind, acct.installationId, acct.accountLogin, acct.displayName, ctx.correlationId, tx);
-      return { moved, acc };
-    });
-    await audits.append(ctx, "integration.connected", "integration", id, "success", { provider: cur.kind });
-    return out.moved;
+    // Fail closed: the previous implementation persisted "installation:<id>"
+    // as if it were a credential. App JWT verification is now available, but
+    // state-bound callback handling and the production secret boundary are
+    // deliberately not configured. Never transition an integration to
+    // connected until both are implemented.
+    throw new ValidationError(
+      "GitHub App connection is disabled until callback state validation and secure credential lifecycle are implemented",
+    );
   },
   async disconnect(ctx: TenantContext, id: string, version: number, to: "revoked" | "disconnected") {
     const cur = await integrationRepository.find(ctx, id);
