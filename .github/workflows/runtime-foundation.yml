@@ -86,6 +86,9 @@ jobs:
       - name: GitHub connection finalization integration (real PostgreSQL)
         run: node --test dist/tests/githubConnectionFinalization.integration.test.js
         working-directory: services/api
+      - name: GitHub connection concurrency integration (real PostgreSQL)
+        run: node --test dist/tests/githubConnectionConcurrency.integration.test.js
+        working-directory: services/api
       - name: Engineering execution integration (real PostgreSQL)
         run: node --test dist/tests/engineeringExecution.integration.test.js
         working-directory: services/api
