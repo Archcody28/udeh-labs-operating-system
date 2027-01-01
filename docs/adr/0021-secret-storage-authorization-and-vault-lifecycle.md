@@ -41,7 +41,18 @@ Add canonical permissions to the central RBAC model; do not create a parallel au
 - `secret.revoke`: immediately deny future use.
 - `secret.delete`: perform the separately governed deletion/retention operation.
 
-All permissions default-deny. Role grants must be explicit and reviewed against the role-surface matrix before acceptance. Platform-scoped secrets require a separate platform authorization policy; organization membership alone must never grant platform access.
+All permissions default-deny. The proposed least-privilege grant baseline is:
+
+| Permission | Proposed principal / role grant | Boundary |
+|---|---|---|
+| `secret.read` | Organization owner and admin | Metadata only, organization scope |
+| `secret.create` | Organization owner and admin | Organization scope; no plaintext read-back |
+| `secret.rotate` | Organization owner only initially | Organization scope; step-up verifier required before enabling |
+| `secret.revoke` | Organization owner only initially | Organization scope; immediate deny-use behavior |
+| `secret.delete` | No role grant initially | Disabled until retention and deletion policy are approved |
+| `secret.use` | No human or AI role grant by default | Narrow server-side service principal / consumer grant, scoped to one organization, secret reference, and purpose |
+
+This is a proposed baseline, not an accepted product policy. It deliberately does not infer that an owner/admin who can manage integration configuration should automatically receive plaintext provider credentials. Any exception requires explicit review and tests. The existing `AuthPrincipal.kind` includes `system`, but the current principal model does not yet define a verifiable service identity or per-secret consumer grant; that mechanism must be designed before `secret.use` can be enabled. Platform-scoped secrets require a separate platform authorization policy; organization membership alone must never grant platform access.
 
 Authorization must be evaluated at the application/use-case boundary using the existing principal and server-resolved `TenantContext`. A caller-supplied organization ID or a fabricated capability object is not authorization evidence. Internal capabilities may protect implementation plumbing, but they cannot replace RBAC checks.
 
