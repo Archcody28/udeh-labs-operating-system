@@ -74,6 +74,7 @@ export class GitHubAppClient {
   constructor(
     private readonly signer: GitHubAppJwtSigner,
     private readonly transport: GitHubAppTransport,
+    private readonly now: () => number = Date.now,
   ) {}
 
   async validateInstallation(installationId: string): Promise<{
@@ -114,7 +115,7 @@ export class GitHubAppClient {
     const expiry = typeof response.expires_at === "string" ? Date.parse(response.expires_at) : NaN;
     if (
       typeof response.token !== "string" || response.token.length === 0 ||
-      !Number.isFinite(expiry) || expiry <= Date.now()
+      !Number.isFinite(expiry) || expiry <= this.now()
     ) {
       throw new GitHubAppAuthenticationError("malformed or expired GitHub installation token response");
     }
