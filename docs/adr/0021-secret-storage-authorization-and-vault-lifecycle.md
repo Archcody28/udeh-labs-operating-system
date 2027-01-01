@@ -577,3 +577,14 @@ A dedicated real-PostgreSQL integration test now races two reservation attempts 
 ### 15.14 Bounded reconciliation leases
 
 Migration 026 adds a short-lived, expiring claim lease and attempt counter to pending GitHub connection reservations. The PostgreSQL repository claims bounded batches using row locks with `SKIP LOCKED`, allowing multiple workers to coordinate without receiving the same live lease. Expired leases can be reclaimed, and a worker can release only its own still-pending claims. Candidate age is anchored to reservation creation time so updating lease metadata does not make an old reservation permanently ineligible. These leases are coordination only: they do not mark a reservation deleted, revoke a credential, or authorize vault cleanup. Production worker scheduling and vault-specific cleanup remain deferred pending an approved vault contract and hosting identity.
+
+
+### 15.15 Reconciliation auditability and aggregate operations reporting
+
+Migration `027_github_reconciliation_audit.sql` adds an append-only event ledger for the reconciliation lease lifecycle. Claim acquisition, expired-lease reclamation, and worker-owned release events are inserted in the same PostgreSQL transaction as the corresponding lease mutation. A failed audit insert therefore rolls back the lease change rather than creating an unobservable state transition.
+
+The ledger records only the organization and reservation identifiers, event type, attempt count, lease expiry where applicable, and event timestamp. It does not store claim tokens, installation tokens, vault payloads, or credential references. No update/delete repository API is provided for these events.
+
+The repository exposes an aggregate operational summary containing event counts for a caller-supplied time window and current pending/active/expired lease counts plus the oldest pending reservation timestamp. The summary deliberately omits tenant identifiers, installation identifiers, and vault references. This is a persistence-level reporting contract only; it is not an HTTP endpoint, dashboard, scheduled worker, or production alerting integration.
+
+Real-PostgreSQL tests verify atomic audit records for claims, releases, and expired-lease recovery, as well as aggregate reporting. Vault inspection/deletion, credential cleanup, production scheduling, and KMS activation remain blocked by the platform and vault contract decisions described above.
