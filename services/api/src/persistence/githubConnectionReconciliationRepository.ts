@@ -9,6 +9,17 @@ export interface GitHubReservationReconciliationClaim {
   items: GitHubPendingReservationSnapshot[];
 }
 
+export interface GitHubReconciliationOperationalSummary {
+  since: string;
+  claimAcquired: number;
+  leaseReclaimed: number;
+  claimReleased: number;
+  pendingReservations: number;
+  activeLeases: number;
+  expiredLeases: number;
+  oldestPendingAt: string | null;
+}
+
 function validateCutoff(value: Date): void {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
     throw new Error("valid reconciliation cutoff is required");
@@ -67,8 +78,8 @@ export class PostgresGitHubConnectionReconciliationRepository {
   /**
    * Atomically claims at most 100 stale pending reservations. SKIP LOCKED
    * prevents competing workers from receiving the same live lease. Expired
-   * leases can be reclaimed. The returned token is a coordination identifier,
-   * never a credential. No vault operation occurs here.
+   * leases can be reclaimed. Claim/reclaim audit rows are committed in the
+   * same transaction as the lease update. No vault operation occurs here.
    */
   async claimStalePending(input: {
     olderThan: Date;
@@ -88,7 +99,8 @@ export class PostgresGitHubConnectionReconciliationRepository {
     const rows = await withTransaction(async (tx) => {
       const result = await tx.query(
         `WITH candidates AS (
-           SELECT r.id
+           SELECT r.id,
+                  (r.reconciliation_lease_expires_at IS NOT NULL) AS was_expired
              FROM github_connection_reservations r
             WHERE r.status = 'pending'
               AND r.created_at <= $1
@@ -105,14 +117,26 @@ export class PostgresGitHubConnectionReconciliationRepository {
                 reconciliation_attempt_count = reconciliation_attempt_count + 1
            FROM candidates c
           WHERE r.id = c.id
-         RETURNING r.organization_id, r.integration_id, r.actor_id,
+         RETURNING r.id, r.organization_id, r.integration_id, r.actor_id,
                    r.integration_version, r.installation_id, r.credential_reference,
-                   r.updated_at AS reservation_updated_at`,
+                   r.updated_at AS reservation_updated_at,
+                   r.reconciliation_attempt_count,
+                   r.reconciliation_lease_expires_at,
+                   c.was_expired`,
         [input.olderThan, limit, claimToken, leaseExpiresAt],
       );
-      const baseRows = result.rows;
-      if (baseRows.length === 0) return [];
-      const ids = baseRows.map((row) => row.integration_id);
+      const claimed = result.rows;
+      if (claimed.length === 0) return [];
+      for (const row of claimed) {
+        await tx.query(
+          `INSERT INTO github_reconciliation_audit_events
+             (organization_id, reservation_id, event_type, attempt_count, lease_expires_at)
+           VALUES ($1,$2,$3,$4,$5)`,
+          [row.organization_id, row.id, row.was_expired ? "lease_reclaimed" : "claim_acquired",
+            row.reconciliation_attempt_count, row.reconciliation_lease_expires_at],
+        );
+      }
+      const ids = claimed.map((row) => row.integration_id);
       const states = await tx.query(
         `SELECT id, organization_id, kind, status, version
            FROM integrations
@@ -120,7 +144,7 @@ export class PostgresGitHubConnectionReconciliationRepository {
         [ids],
       );
       const byId = new Map(states.rows.map((row) => [String(row.id), row]));
-      return baseRows.map((row) => {
+      return claimed.map((row) => {
         const integration = byId.get(String(row.integration_id));
         return {
           ...row,
@@ -134,19 +158,64 @@ export class PostgresGitHubConnectionReconciliationRepository {
     return { claimToken, leaseExpiresAt, items: mapRows(rows) };
   }
 
-  /** Release only this worker's still-pending leases; connected rows are untouched. */
+  /** Release only this worker's still-pending leases and audit each release atomically. */
   async releaseClaim(claimToken: string): Promise<number> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claimToken)) {
       throw new Error("valid reconciliation claim token is required");
     }
+    return withTransaction(async (tx) => {
+      const result = await tx.query(
+        `UPDATE github_connection_reservations
+            SET reconciliation_claim_token = NULL,
+                reconciliation_claimed_at = NULL,
+                reconciliation_lease_expires_at = NULL
+          WHERE reconciliation_claim_token = $1 AND status = 'pending'
+          RETURNING id, organization_id, reconciliation_attempt_count`,
+        [claimToken],
+      );
+      for (const row of result.rows) {
+        await tx.query(
+          `INSERT INTO github_reconciliation_audit_events
+             (organization_id, reservation_id, event_type, attempt_count)
+           VALUES ($1,$2,'claim_released',$3)`,
+          [row.organization_id, row.id, row.reconciliation_attempt_count],
+        );
+      }
+      return result.rowCount ?? 0;
+    });
+  }
+
+  /** Aggregate-only operational report; no tenant IDs, installation IDs, or vault references leave storage. */
+  async getOperationalSummary(input: { since: Date }): Promise<GitHubReconciliationOperationalSummary> {
+    validateCutoff(input.since);
     const result = await getPool().query(
-      `UPDATE github_connection_reservations
-          SET reconciliation_claim_token = NULL,
-              reconciliation_claimed_at = NULL,
-              reconciliation_lease_expires_at = NULL
-        WHERE reconciliation_claim_token = $1 AND status = 'pending'`,
-      [claimToken],
+      `SELECT
+         (SELECT count(*)::int FROM github_reconciliation_audit_events
+           WHERE event_type='claim_acquired' AND occurred_at >= $1) AS claim_acquired,
+         (SELECT count(*)::int FROM github_reconciliation_audit_events
+           WHERE event_type='lease_reclaimed' AND occurred_at >= $1) AS lease_reclaimed,
+         (SELECT count(*)::int FROM github_reconciliation_audit_events
+           WHERE event_type='claim_released' AND occurred_at >= $1) AS claim_released,
+         (SELECT count(*)::int FROM github_connection_reservations
+           WHERE status='pending') AS pending_reservations,
+         (SELECT count(*)::int FROM github_connection_reservations
+           WHERE status='pending' AND reconciliation_lease_expires_at > now()) AS active_leases,
+         (SELECT count(*)::int FROM github_connection_reservations
+           WHERE status='pending' AND reconciliation_lease_expires_at <= now()) AS expired_leases,
+         (SELECT min(created_at) FROM github_connection_reservations
+           WHERE status='pending') AS oldest_pending_at`,
+      [input.since],
     );
-    return result.rowCount ?? 0;
+    const row = result.rows[0];
+    return {
+      since: input.since.toISOString(),
+      claimAcquired: Number(row.claim_acquired),
+      leaseReclaimed: Number(row.lease_reclaimed),
+      claimReleased: Number(row.claim_released),
+      pendingReservations: Number(row.pending_reservations),
+      activeLeases: Number(row.active_leases),
+      expiredLeases: Number(row.expired_leases),
+      oldestPendingAt: row.oldest_pending_at ? new Date(row.oldest_pending_at).toISOString() : null,
+    };
   }
 }
