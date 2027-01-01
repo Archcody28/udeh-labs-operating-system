@@ -4,8 +4,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const c = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
   console.log("applied migrations: " + c.rows[0].n);
-  if (c.rows[0].n !== 27) {
-    throw new Error("expected 27 migrations");
+  if (c.rows[0].n !== 28) {
+    throw new Error("expected 28 migrations");
   }
   const r = await pool.query(
     "SELECT 1 FROM schema_migrations WHERE version = '021_billing.sql'",
@@ -80,7 +80,26 @@ try {
   if (auditTable.rowCount !== 1) {
     throw new Error("GitHub reconciliation audit table missing");
   }
-  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 verified");
+  const immutableMigration = await pool.query(
+    "SELECT 1 FROM schema_migrations WHERE version = '028_github_reconciliation_audit_immutability.sql'",
+  );
+  if (immutableMigration.rowCount !== 1) {
+    throw new Error("028_github_reconciliation_audit_immutability.sql not applied");
+  }
+  const immutable = await pool.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_github_reconciliation_audit_row_immutable' AND NOT tgisinternal) AS row_trigger,
+       EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_github_reconciliation_audit_truncate_immutable' AND NOT tgisinternal) AS truncate_trigger,
+       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'UPDATE') AS app_can_update,
+       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'DELETE') AS app_can_delete,
+       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'TRUNCATE') AS app_can_truncate`,
+  );
+  const guard = immutable.rows[0];
+  if (!guard.row_trigger || !guard.truncate_trigger ||
+      guard.app_can_update || guard.app_can_delete || guard.app_can_truncate) {
+    throw new Error("GitHub reconciliation audit immutability or runtime-role restrictions missing");
+  }
+  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 verified");
 } finally {
   await pool.end();
 }
