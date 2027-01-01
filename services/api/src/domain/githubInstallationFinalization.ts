@@ -74,7 +74,7 @@ export interface GitHubInstallationFinalizationResult {
   accountId: string;
   credentialReference: string;
   duplicate: boolean;
-  credentialExpiresAt: string;
+  credentialExpiresAt?: string;
 }
 
 export function githubConnectionIdempotencyKey(input: {
@@ -138,12 +138,11 @@ export class GitHubInstallationFinalizer {
         accountId: reservation.accountId,
         credentialReference: reservation.credentialReference,
         duplicate: true,
-        credentialExpiresAt: "",
       };
     }
 
     const token = await this.tokenIssuer.createInstallationToken(installation.installationId);
-    if (!token.value || !(token.expiresAt instanceof Date) ||
+    if (!token.value || token.value.trim().length === 0 || !(token.expiresAt instanceof Date) ||
         !Number.isFinite(token.expiresAt.getTime()) || token.expiresAt.getTime() <= this.now()) {
       throw new ConflictError("GitHub returned an invalid or expired installation credential");
     }
