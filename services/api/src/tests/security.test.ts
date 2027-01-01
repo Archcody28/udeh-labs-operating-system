@@ -593,7 +593,7 @@ describe("postgres integration", { skip: !hasDb } as never, () => {
     assert.equal(aliceInt.status, 201, `alice integration create: ${JSON.stringify(aliceInt.json)}`);
     const aliceIntId = (aliceInt.json as { data: { id: string } }).data.id;
 
-    const malloryList = await api("/api/v1/integrations", { token: bobToken });
+    const malloryList = await api(`/api/v1/integrations?organizationId=${bobOrgId}`, { token: bobToken });
     assert.equal(malloryList.status, 200);
     const malloryInts = (malloryList.json as { data: Array<{ id: string }> }).data ?? [];
     assert.ok(!malloryInts.some((i) => i.id === aliceIntId), "mallory must not see alice's integration");
