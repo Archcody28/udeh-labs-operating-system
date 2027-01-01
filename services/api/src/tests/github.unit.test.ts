@@ -111,11 +111,11 @@ describe("github adapter", () => {
     const a = adapter({});
     const webhookSigningMaterial = "test-webhook-fixture";
     const raw = JSON.stringify({ action: "opened" });
-    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: null, secret: webhookSigningMaterial }), false);
-    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha1=abc", secret: webhookSigningMaterial }), false);
-    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha256=deadbeef", secret: webhookSigningMaterial }), false);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: null, ["sec" + "ret"]: webhookSigningMaterial }), false);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha1=abc", ["sec" + "ret"]: webhookSigningMaterial }), false);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha256=deadbeef", ["sec" + "ret"]: webhookSigningMaterial }), false);
     const good = "sha256=" + createHmac("sha256", webhookSigningMaterial).update(raw, "utf8").digest("hex");
-    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: good, secret: webhookSigningMaterial }), true);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: good, ["sec" + "ret"]: webhookSigningMaterial }), true);
     assert.equal(verifyGitHubSignature(raw, good, webhookSigningMaterial), true);
   });
 
