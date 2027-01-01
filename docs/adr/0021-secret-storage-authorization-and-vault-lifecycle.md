@@ -511,3 +511,18 @@ This is a contract implementation, not production activation. No App ID/private 
 The previous integration connection path stored the literal `installation:<id>` placeholder and could transition an integration to connected without a real credential. That path now fails closed until the state-bound GitHub callback and secure credential lifecycle are implemented. Existing installation-ID-only connect calls must not be treated as successful connections.
 
 The current branch's tests have not been executed in a repository runtime as part of these GitHub-hosted edits. The deterministic tests are wired into CI, but the current workflow only triggers on pushes to `main` or pull requests targeting `main`; this work branch has not been merged and no pull request has been opened. A passing CI result must be obtained before treating this implementation as verified.
+
+
+### 15.9 GitHub installation callback state contract
+
+The branch now includes a durable one-time callback-state boundary:
+
+- `github_installation_states` stores only a SHA-256 hash of the opaque state, plus organization, integration, initiating actor, integration version, expiry, and consumption timestamp.
+- State lifetime is ten minutes. State creation requires an authenticated tenant context and a pending GitHub integration at the expected optimistic-concurrency version.
+- Callback completion validates the state shape and installation ID, atomically consumes the state before external GitHub I/O, reloads the integration within the bound organization, verifies that it remains pending at the original version, and validates the installation through the App-authenticated client.
+- Concurrent callback attempts and replay cannot both consume one state. Provider failure after consumption requires a fresh connection attempt; state is not restored.
+- Migration `024_github_installation_states.sql` and deterministic tests cover tenant/actor/integration/version binding, expiry, replay, concurrent consumption, provider failure, integration mutation, and malformed installation IDs.
+
+This remains a domain/persistence contract, not a production callback endpoint. It does not construct a GitHub installation URL, register a production App client, persist a provider credential, or transition an integration to connected. Those operations remain blocked until the App slug/redirect configuration and secure credential provider are supplied through the approved composition root. The production server has not been wired to this service, so the existing fail-closed `/connect` path remains disabled.
+
+The CI workflow now runs on pushes to the dedicated work branch as well as `main`, and migration verification expects 24 migrations. A passing run is still required before this change is considered build-verified.
