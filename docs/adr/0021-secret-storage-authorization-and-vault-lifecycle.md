@@ -588,3 +588,10 @@ The ledger records only the organization and reservation identifiers, event type
 The repository exposes an aggregate operational summary containing event counts for a caller-supplied time window and current pending/active/expired lease counts plus the oldest pending reservation timestamp. The summary deliberately omits tenant identifiers, installation identifiers, and vault references. This is a persistence-level reporting contract only; it is not an HTTP endpoint, dashboard, scheduled worker, or production alerting integration.
 
 Real-PostgreSQL tests verify atomic audit records for claims, releases, and expired-lease recovery, as well as aggregate reporting. Vault inspection/deletion, credential cleanup, production scheduling, and KMS activation remain blocked by the platform and vault contract decisions described above.
+
+
+### 15.16 Database-enforced reconciliation audit immutability
+
+Migration `028_github_reconciliation_audit_immutability.sql` strengthens the append-only guarantee beyond repository convention. PostgreSQL triggers reject row updates and deletes and reject table truncation, including statements issued outside the repository. The migration also revokes UPDATE, DELETE, and TRUNCATE from the `udehlabs_app` runtime role while preserving its existing read/insert grants.
+
+Migration verification checks both trigger presence and runtime-role privileges. Real-PostgreSQL integration tests attempt UPDATE, DELETE, and TRUNCATE directly and require PostgreSQL to reject each operation. These controls protect against accidental or ordinary application-role mutation; privileged database owners/superusers remain capable of disabling triggers or changing privileges and must be governed through production database administration controls.
