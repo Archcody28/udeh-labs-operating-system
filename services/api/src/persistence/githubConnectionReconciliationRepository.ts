@@ -91,10 +91,10 @@ export class PostgresGitHubConnectionReconciliationRepository {
            SELECT r.id
              FROM github_connection_reservations r
             WHERE r.status = 'pending'
-              AND r.updated_at <= $1
+              AND r.created_at <= $1
               AND (r.reconciliation_lease_expires_at IS NULL
                    OR r.reconciliation_lease_expires_at <= now())
-            ORDER BY r.updated_at ASC, r.id ASC
+            ORDER BY r.created_at ASC, r.id ASC
             FOR UPDATE SKIP LOCKED
             LIMIT $2
          )
