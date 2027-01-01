@@ -592,6 +592,6 @@ Real-PostgreSQL tests verify atomic audit records for claims, releases, and expi
 
 ### 15.16 Database-enforced reconciliation audit immutability
 
-Migration `028_github_reconciliation_audit_immutability.sql` strengthens the append-only guarantee beyond repository convention. PostgreSQL triggers reject row updates and deletes and reject table truncation, including statements issued outside the repository. The migration also revokes UPDATE, DELETE, and TRUNCATE from the `udehlabs_app` runtime role while preserving its existing read/insert grants.
+Migration `028_github_reconciliation_audit_immutability.sql` strengthens the append-only guarantee beyond repository convention. PostgreSQL triggers reject row updates and deletes and reject table truncation, including statements issued outside the repository. The migration explicitly grants SELECT and INSERT to the `udehlabs_app` runtime role, then revokes UPDATE, DELETE, and TRUNCATE. This makes the required operational-summary reads and transactional event inserts explicit rather than relying on assumed pre-existing grants.
 
 Migration verification checks both trigger presence and runtime-role privileges. Real-PostgreSQL integration tests attempt UPDATE, DELETE, and TRUNCATE directly and require PostgreSQL to reject each operation. These controls protect against accidental or ordinary application-role mutation; privileged database owners/superusers remain capable of disabling triggers or changing privileges and must be governed through production database administration controls.
