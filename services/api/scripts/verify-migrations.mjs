@@ -92,12 +92,15 @@ try {
        EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_github_reconciliation_audit_truncate_immutable' AND NOT tgisinternal) AS truncate_trigger,
        has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'UPDATE') AS app_can_update,
        has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'DELETE') AS app_can_delete,
-       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'TRUNCATE') AS app_can_truncate`,
+       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'TRUNCATE') AS app_can_truncate,
+       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'SELECT') AS app_can_select,
+       has_table_privilege('udehlabs_app', 'github_reconciliation_audit_events', 'INSERT') AS app_can_insert`,
   );
   const guard = immutable.rows[0];
   if (!guard.row_trigger || !guard.truncate_trigger ||
-      guard.app_can_update || guard.app_can_delete || guard.app_can_truncate) {
-    throw new Error("GitHub reconciliation audit immutability or runtime-role restrictions missing");
+      guard.app_can_update || guard.app_can_delete || guard.app_can_truncate ||
+      !guard.app_can_select || !guard.app_can_insert) {
+    throw new Error("GitHub reconciliation audit runtime grants or immutability restrictions missing");
   }
   console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 verified");
 } finally {
