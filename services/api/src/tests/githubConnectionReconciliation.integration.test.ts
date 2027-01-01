@@ -109,6 +109,28 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     assert.ok(summary.oldestPendingAt);
     assert.equal("credentialReference" in summary, false);
     assert.equal("installationId" in summary, false);
+
+    // The audit ledger must reject mutation and truncation at the database
+    // boundary, even when statements bypass the repository API.
+    const auditId = events.rows.length
+      ? (await a.pool.query(
+          "SELECT id FROM github_reconciliation_audit_events WHERE reservation_id IN (SELECT id FROM github_connection_reservations WHERE organization_id IN ($1,$2)) LIMIT 1",
+          [a.organizationId, b.organizationId],
+        )).rows[0]?.id
+      : null;
+    assert.ok(auditId);
+    await assert.rejects(
+      () => a.pool.query("UPDATE github_reconciliation_audit_events SET attempt_count=attempt_count+1 WHERE id=$1", [auditId]),
+      /append-only/,
+    );
+    await assert.rejects(
+      () => a.pool.query("DELETE FROM github_reconciliation_audit_events WHERE id=$1", [auditId]),
+      /append-only/,
+    );
+    await assert.rejects(
+      () => a.pool.query("TRUNCATE github_reconciliation_audit_events"),
+      /append-only/,
+    );
   });
 
   it("validates bounded lease durations and claim tokens", async () => {
