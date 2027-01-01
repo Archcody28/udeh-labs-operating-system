@@ -83,6 +83,13 @@ export const EVENT_ROUTES: Record<DomainEventType, RouteSpec | null> = {
     priority: "high",
     mandatory: false,
   },
+  "integration.connected": {
+    eventType: "integration.connected",
+    channels: ["in_app"],
+    recipients: { kind: "org_permission", permission: "integration.read" },
+    priority: "normal",
+    mandatory: false,
+  },
   "integration.disconnected": {
     eventType: "integration.disconnected",
     channels: ["in_app"],
