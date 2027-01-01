@@ -163,3 +163,85 @@ Implementation may define and test a narrow KMS adapter contract and determinist
 - Which provider credential acquisition flow will replace the current installation-ID placeholder?
 
 Until these questions are resolved, this ADR remains Proposed and production secret-vault implementation remains blocked.
+
+## 13. Service identity and per-secret consumer authorization
+
+### 13.1 Current runtime evidence
+
+The current committed runtime has human session authentication, not an authenticated service-to-service identity mechanism:
+
+- `auth/guards.ts` authenticates Bearer/cookie tokens through `AuthService.principalForToken()`; that path loads a user-backed session and issues a human principal.
+- `auth/provider.ts` defines credential verification for the local password provider. It does not define service credentials, workload assertions, mTLS identity, or service-principal verification.
+- `AuthPrincipal.kind` and `TenantContext.principalType` include the string `system`, but no verifier establishes who a system principal is or what workload it represents.
+- Agent routes authenticate the human caller and use that caller's principal for agent operations. An agent run ID is not proof of a separately authenticated workload.
+- The notification worker can run in-process or separately, but the current worker configuration does not establish a service identity for secret use.
+- `integrationLifecycle.connect()` stores `installation:<installationId>` as a vault value. This is not a provider token.
+- `GitHubAdapter.call()` invokes `resolveInstallationToken()` but does not pass the resulting token to the provider transport; the token is discarded. The current adapter therefore does not demonstrate authenticated GitHub API calls using a retrieved installation token.
+
+These are implementation gaps, not evidence that the platform already has a trusted service principal.
+
+### 13.2 Decision: separate authentication from authorization grants
+
+Do not add a public HTTP route that accepts `kind: "system"`, a service name, organization ID, or consumer ID and converts those caller-supplied values into a trusted principal.
+
+Do not treat any of the following as service authentication:
+- `AuthPrincipal.kind === "system"` by itself;
+- a caller-supplied `TenantContext`, organization ID, actor ID, service ID, or purpose;
+- an exported constructor, setter, symbol, or function name containing "trusted" or "internal";
+- an agent run ID or an integration installation ID.
+
+Service authentication and secret authorization are separate checks:
+
+1. A **service identity verifier** validates cryptographic or platform-backed proof and returns a server-constructed service identity. The proof mechanism must be selected to match the actual deployment and trust boundary (for example, platform workload identity, mTLS, or a signed short-lived assertion). Static shared bearer secrets and caller-asserted identity fields are not an acceptable default.
+2. A **consumer grant** authorizes that verified identity to use one specific secret for one explicit purpose within one organization. Authentication alone never grants secret access.
+3. The secret-use application service checks the current grant and secret state immediately before decrypting. It derives tenant and actor attribution from verified server-side context, never from the request body.
+4. The audit event records the verified service identity, organization, secret/version reference, purpose, correlation ID, and result without recording credential material.
+
+Keep the verifier provider-neutral at the domain boundary. Do not choose a concrete workload identity protocol or deployment vendor until the hosting platform and process topology are selected. Until a real verifier is implemented and wired, no service principal may be accepted for production secret use.
+
+### 13.3 Consumer grant contract
+
+The authorization model must support an explicit grant with at least these immutable or validated attributes:
+
+- grant ID;
+- organization ID (required for organization-scoped secrets);
+- secret ID (not a caller-selected free-form reference);
+- verified service identity ID;
+- exact purpose / consumer operation;
+- allowed operation set (initially only the minimum required use operation);
+- status (active or revoked);
+- validity window / expiry;
+- created-by principal and creation timestamp;
+- revoked-by principal, revocation timestamp, and safe reason code when revoked;
+- optimistic version or equivalent concurrency control.
+
+A grant must not be wildcarded across all secrets, all organizations, or all purposes by default. The effective authorization decision must match all of organization, secret, verified service identity, purpose, operation, active status, and validity window. The authoritative grant and secret status must be rechecked on every use; do not rely solely on a long-lived in-memory authorization cache. Revocation must deny subsequent uses immediately at the authoritative persistence boundary.
+
+A human owner may create or revoke a grant only through an explicitly authorized management use case. That management permission does not confer plaintext access. Grant creation must validate that the human has authority over the secret's organization and that the target service identity is registered for that same organization. Cross-organization grants are prohibited. Platform-scoped secrets require a distinct platform grant and verifier policy; organization grants cannot authorize them.
+
+### 13.4 Runtime and API boundaries
+
+- Do not add `secret.use` to any human or agent role in the RBAC matrix.
+- Do not expose plaintext through a normal HTTP response, agent tool result, metadata endpoint, or generic vault `get(ref)` method.
+- The consumer API must accept a typed, server-verified identity/context and a secret ID plus purpose. It must not accept a fabricated grant object as proof.
+- Internal calls may pass an opaque request context produced by the verifier/composition boundary, but TypeScript visibility or object opacity is not a security sandbox against arbitrary code executing in the same Node process. If untrusted plugins or agents execute arbitrary code, isolate them in a separate process/runtime and communicate through an authenticated narrow API.
+- The secret-use operation must validate grant and secret status, enforce the grant's exact purpose, append the required audit decision, then decrypt and hand plaintext only to the narrowly scoped server-side consumer. The final ordering and audit failure behavior must be made explicit in the implementation contract before use is enabled.
+- Provider adapters must not receive unrestricted vault access. They receive only the credential needed for the specific provider operation, through the authorized consumer path, and must not log or persist it.
+- A provider adapter must attach the retrieved token to the provider request using the provider's documented authentication mechanism. A token resolver whose result is discarded is not an authenticated provider integration.
+
+### 13.5 Required adversarial tests
+
+Add tests proving that:
+- a client cannot become a service by setting `kind: "system"` or supplying service identity fields;
+- an unverified or expired service assertion is rejected;
+- a valid service identity without a matching grant is denied;
+- a grant for another organization, secret, purpose, or operation is denied;
+- revoked/expired grants and revoked secrets are denied on the next use;
+- a grant cannot be used by another service identity;
+- an agent run cannot be substituted for a service identity;
+- a human with metadata/create/rotate/revoke authority cannot obtain plaintext unless a separately reviewed policy explicitly permits it;
+- a provider adapter cannot read arbitrary secrets or bypass the grant check;
+- service identity and grant revocation take effect despite stale process-local state;
+- audit records identify the verified service actor and contain no plaintext or token material.
+
+Until the deployment identity verifier and grant enforcement are implemented and tested, `secret.use` remains disabled. The current in-process `system` label is not an interim substitute.
