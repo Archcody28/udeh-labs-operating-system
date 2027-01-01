@@ -60,7 +60,7 @@ describe("GitHub App authentication contracts", () => {
 
   it("validates installation using an App JWT, not an installation token", async () => {
     const f = fixture();
-    const client = new GitHubAppClient(f.signer, f.transport);
+    const client = new GitHubAppClient(f.signer, f.transport, f.now);
     const installation = await client.validateInstallation("77");
     assert.equal(installation.accountLogin, "acme");
     assert.equal(f.calls[0].method, "GET");
@@ -74,14 +74,14 @@ describe("GitHub App authentication contracts", () => {
     const transport: GitHubAppTransport = {
       request: async () => ({ status: 200, headers: {}, body: { id: 78, account: { id: 9, login: "acme" } } }),
     };
-    const client = new GitHubAppClient(f.signer, transport);
+    const client = new GitHubAppClient(f.signer, transport, f.now);
     await assert.rejects(() => client.validateInstallation("77"), GitHubAppAuthenticationError);
     await assert.rejects(() => client.validateInstallation("../77"), GitHubAppAuthenticationError);
   });
 
   it("issues an installation token with App JWT and validates expiry", async () => {
     const f = fixture();
-    const client = new GitHubAppClient(f.signer, f.transport);
+    const client = new GitHubAppClient(f.signer, f.transport, f.now);
     const token = await client.createInstallationToken("77");
     assert.equal(token.value, "fixture-installation-token");
     assert.equal(token.permissions.contents, "read");
@@ -96,7 +96,7 @@ describe("GitHub App authentication contracts", () => {
     const bad: GitHubAppTransport = {
       request: async () => ({ status: 201, headers: {}, body: { token: "x", expires_at: "2020-01-01T00:00:00Z" } }),
     };
-    await assert.rejects(() => new GitHubAppClient(f.signer, bad).createInstallationToken("77"), GitHubAppAuthenticationError);
+    await assert.rejects(() => new GitHubAppClient(f.signer, bad, f.now).createInstallationToken("77"), GitHubAppAuthenticationError);
   });
 
   it("caches until refresh skew, then reissues; supports invalidation", async () => {
