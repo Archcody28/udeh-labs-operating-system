@@ -526,3 +526,17 @@ The branch now includes a durable one-time callback-state boundary:
 This remains a domain/persistence contract, not a production callback endpoint. It does not construct a GitHub installation URL, register a production App client, persist a provider credential, or transition an integration to connected. Those operations remain blocked until the App slug/redirect configuration and secure credential provider are supplied through the approved composition root. The production server has not been wired to this service, so the existing fail-closed `/connect` path remains disabled.
 
 The CI workflow now runs on pushes to the dedicated work branch as well as `main`, and migration verification expects 24 migrations. A passing run is still required before this change is considered build-verified.
+
+
+### 15.10 Credential handoff and connection-finalization contract
+
+The branch now defines an injected handoff contract in `githubInstallationFinalization.ts`:
+
+- A stable SHA-256 idempotency key binds the organization, integration, expected integration version, and validated GitHub installation ID. It contains no credential material.
+- The finalizer first reserves a stable credential reference through an injected persistence port. A connected replay returns the existing account/reference without issuing another installation token.
+- The installation token is obtained only after a pending reservation exists, validated for non-empty value and future expiry, and written through an injected vault port. The raw token is never passed to the persistence port or returned to the caller.
+- The persistence port's `commit` contract must atomically persist the external account and credential reference and transition the integration from pending to connected. It must return the original result for an idempotent connected replay.
+- Vault I/O is deliberately outside the database transaction. If vault storage fails, database finalization is not attempted. If database finalization fails after vault storage, the reservation and reference are retained for retry; the service does not revoke the secret because a lost database response can make commit outcome ambiguous. A reconciler must later clean up abandoned reservations safely.
+- The vault port must provide safe replacement semantics for the same reference on retry. Production must inject an approved KMS-backed implementation; no in-memory or environment-variable fallback is permitted.
+
+Deterministic tests cover secret/reference separation, stable idempotency identity, connected replay, vault failure, expired token rejection, and retry after database failure. These tests validate the domain contract only. A PostgreSQL reservation/commit adapter, migration, reconciliation worker, audit/outbox integration, and production composition-root wiring are still required before any integration can transition to connected through this path. The existing fail-closed `/connect` route remains disabled.
