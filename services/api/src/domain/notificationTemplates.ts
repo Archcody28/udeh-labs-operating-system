@@ -77,6 +77,10 @@ export const NOTIFICATION_TEMPLATES: Record<DomainEventType, { subject: string; 
     subject: "Agent run failed",
     body: "Agent run {{runId}} failed: {{category}}.",
   },
+  "integration.connected": {
+    subject: "Integration connected",
+    body: "Integration {{integrationId}} ({{kind}}) was connected.",
+  },
   "integration.disconnected": {
     subject: "Integration disconnected",
     body: "Integration {{integrationId}} ({{kind}}) was disconnected.",
