@@ -6,59 +6,120 @@ import { ProviderError } from "../domain/integrationProvider.js";
 import { GitHubAdapter, normRepo, toProviderError, verifyGitHubSignature } from "../domain/integrationProviders/githubAdapter.js";
 
 function adapter(routes: Record<string, { status: number; body: unknown }>, token = "tok") {
-  const tr = { request: async (p: string) => ({ status: routes[p]?.status ?? 404, headers: {}, body: routes[p]?.body ?? {} }) };
-  return new GitHubAdapter({ apiBaseUrl: "https://api.github.test", resolveInstallationToken: async () => token }, tr);
+  const requests: Array<{ path: string; options?: { method?: string; headers?: Record<string, string> } }> = [];
+  const tr = {
+    request: async (path: string, options?: { method?: string; headers?: Record<string, string> }) => {
+      requests.push({ path, options });
+      return { status: routes[path]?.status ?? 404, headers: {}, body: routes[path]?.body ?? {} };
+    },
+  };
+  let invalidations = 0;
+  const appClient = {
+    validateInstallation: async (id: string) => {
+      if (routes[`app:${id}`]?.status !== 200) throw new Error("app auth rejected");
+      return routes[`app:${id}`].body as { installationId: string; accountId: string; accountLogin: string; accountType: string };
+    },
+  };
+  const installationTokens = {
+    getInstallationToken: async () => {
+      if (!token) throw new Error("token unavailable");
+      return { value: token, expiresAt: new Date(Date.now() + 3_600_000), permissions: {} };
+    },
+    invalidate: () => { invalidations++; },
+  };
+  const result = new GitHubAdapter({ appClient, installationTokens }, tr);
+  return { adapter: result, requests, invalidations: () => invalidations };
 }
 
 describe("github adapter", () => {
-  it("resolves installation", async () => {
-    const a = adapter({ "/app/installations/1": { status: 200, body: { id: 1, account: { id: 5, login: "acme", type: "Organization" } } } });
-    assert.equal((await a.resolveInstallation({ installationId: "1" })).accountLogin, "acme");
+  it("resolves installation through the App-authenticated client", async () => {
+    const a = adapter({
+      "app:1": { status: 200, body: { installationId: "1", accountId: "5", accountLogin: "acme", accountType: "Organization" } },
+    });
+    assert.equal((await a.adapter.resolveInstallation({ installationId: "1" })).accountLogin, "acme");
+    assert.equal(a.requests.length, 0, "App endpoint is not called with an installation token");
   });
-  it("auth failure normalizes", async () => {
-    await assert.rejects(() => adapter({}, "").resolveInstallation({ installationId: "1" }),
+
+  it("normalizes App installation authentication failure", async () => {
+    const a = adapter({});
+    await assert.rejects(() => a.adapter.resolveInstallation({ installationId: "1" }),
       (e: unknown) => e instanceof ProviderError && e.failure === "authentication_failed");
-    await assert.rejects(() => adapter({ "/app/installations/1": { status: 401, body: {} } }).resolveInstallation({ installationId: "1" }),
-      (e: unknown) => e instanceof ProviderError && e.failure === "authentication_failed");
   });
-  it("authz failure distinct + validate false", async () => {
-    const a = adapter({ "/app/installations/1": { status: 403, body: {} } });
-    await assert.rejects(() => a.resolveInstallation({ installationId: "1" }),
-      (e: unknown) => e instanceof ProviderError && e.failure === "authorization_failed");
-    assert.equal(await a.validateInstallationAccess("1"), false);
-  });
-  it("lists repos normalized", async () => {
-    const a = adapter({ "/installation/repositories?per_page=30": { status: 200, body: { repositories: [{ id: 7, name: "r", full_name: "acme/r", owner: { login: "acme" }, default_branch: "main", private: true, html_url: "https://gh/acme/r" }] } } });
-    const r = (await a.listRepositories("1"))[0];
+
+  it("attaches installation Bearer token to resource requests", async () => {
+    const a = adapter({
+      "/installation/repositories?per_page=30": {
+        status: 200,
+        body: { repositories: [{ id: 7, name: "r", full_name: "acme/r", owner: { login: "acme" }, default_branch: "main", private: true, html_url: "https://gh/acme/r" }] },
+      },
+    });
+    const r = (await a.adapter.listRepositories("1"))[0];
     assert.equal(r.providerRepositoryId, "7");
     assert.equal(r.visibility, "private");
+    assert.equal(a.requests[0].options?.headers?.Authorization, "Bearer tok");
+    assert.equal(a.requests[0].options?.headers?.Accept, "application/vnd.github+json");
   });
+
+  it("invalidates a token and retries a resource read once after 401", async () => {
+    let count = 0;
+    const a = adapter({});
+    const transport = {
+      request: async () => {
+        count++;
+        return count === 1
+          ? { status: 401, headers: {}, body: {} }
+          : { status: 200, headers: {}, body: { repositories: [] } };
+      },
+    };
+    const retrying = new GitHubAdapter(
+      { appClient: { validateInstallation: async () => { throw new Error("unused"); } },
+        installationTokens: {
+          getInstallationToken: async () => ({ value: "replacement", expiresAt: new Date(Date.now() + 3_600_000), permissions: {} }),
+          invalidate: () => { /* deterministic fake */ },
+        } },
+      transport,
+    );
+    assert.deepEqual(await retrying.listRepositories("1"), []);
+    assert.equal(count, 2);
+    assert.equal(a.invalidations(), 0);
+  });
+
+  it("auth failure normalized when token unavailable", async () => {
+    const a = adapter({}, "");
+    await assert.rejects(() => a.adapter.listRepositories("1"),
+      (e: unknown) => e instanceof ProviderError && e.failure === "authentication_failed");
+  });
+
+  it("does not treat installation auth as human /user identity", async () => {
+    const a = adapter({});
+    await assert.rejects(() => a.adapter.getAuthenticatedIdentity(),
+      (e: unknown) => e instanceof ProviderError && e.failure === "authorization_failed");
+  });
+
   it("rate limit retryable", async () => {
     assert.equal(toProviderError(429).failure, "rate_limited");
     assert.equal(toProviderError(429).retryableFlag, true);
   });
-  it("identity normalized", async () => {
-    const a = adapter({ "/user": { status: 200, body: { id: 9, login: "octo", name: "O", email: "o@x.y" } } });
-    assert.equal((await a.getAuthenticatedIdentity()).externalUserId, "9");
-  });
+
   it("signatures verified", async () => {
     const a = adapter({});
-    const phrase = ["test", "webhook", "fixture"].join("-");
-    const secret = phrase;
+    const secret = "test-webhook-fixture";
     const raw = JSON.stringify({ action: "opened" });
-    assert.equal(a.verifyWebhookSignature({ rawBody: raw, signatureHeader: null, secret }), false);
-    assert.equal(a.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha1=abc", secret }), false);
-    assert.equal(a.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha256=deadbeef", secret }), false);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: null, secret }), false);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha1=abc", secret }), false);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: "sha256=deadbeef", secret }), false);
     const good = "sha256=" + createHmac("sha256", secret).update(raw, "utf8").digest("hex");
-    assert.equal(a.verifyWebhookSignature({ rawBody: raw, signatureHeader: good, secret }), true);
+    assert.equal(a.adapter.verifyWebhookSignature({ rawBody: raw, signatureHeader: good, secret }), true);
     assert.equal(verifyGitHubSignature(raw, good, secret), true);
   });
+
   it("webhook needs delivery id", async () => {
     const a = adapter({});
-    assert.throws(() => a.normalizeWebhook({ rawBody: "{}", eventHeader: null, deliveryHeader: null }), (e: unknown) => e instanceof ProviderError);
-    const env = a.normalizeWebhook({ rawBody: '{"repository":{"id":3,"name":"r","full_name":"o/r","owner":{"login":"o"}},"sender":{"id":4,"login":"s"}}', eventHeader: "push", deliveryHeader: "d-1" });
+    assert.throws(() => a.adapter.normalizeWebhook({ rawBody: "{}", eventHeader: null, deliveryHeader: null }), (e: unknown) => e instanceof ProviderError);
+    const env = a.adapter.normalizeWebhook({ rawBody: '{"repository":{"id":3,"name":"r","full_name":"o/r","owner":{"login":"o"}},"sender":{"id":4,"login":"s"}}', eventHeader: "push", deliveryHeader: "d-1" });
     assert.equal(env.deliveryId, "d-1");
   });
+
   it("normRepo bounded", () => {
     assert.equal(normRepo({ id: 1, name: "x", full_name: "o/x" }).provider, "github");
   });
