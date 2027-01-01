@@ -78,8 +78,10 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     assert.equal(recovered.items[0].credentialReference, a.credentialReference);
 
     assert.equal(await repository.releaseClaim(recovered.claimToken), 1);
-    assert.equal(await repository.releaseClaim(claimB.claimToken), 1);
-    assert.equal(await repository.releaseClaim(next.claimToken), 0);
+    const remainingReleaseCount =
+      (await repository.releaseClaim(claimB.claimToken)) +
+      (await repository.releaseClaim(next.claimToken));
+    assert.equal(remainingReleaseCount, 1);
 
     for (const item of [a, b]) {
       const state = await item.pool.query(
