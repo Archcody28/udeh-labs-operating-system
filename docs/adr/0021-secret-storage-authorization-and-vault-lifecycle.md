@@ -556,3 +556,14 @@ Migration `025_github_connection_reservations.sql` and `PostgresGitHubConnection
 Real-PostgreSQL integration tests cover reservation replay, connected replay, tenant-scoped reservation identities, persistence of audit/domain-event/outbox records, and rollback on stale optimistic version. These tests do not establish that the external vault write and database transaction are a distributed atomic transaction; the workflow remains a recoverable saga.
 
 Still outstanding: a bounded reconciler for pending reservations and orphaned vault references, an approved production vault/KMS implementation with safe replacement and cleanup operations, production App configuration, and composition-root/callback-route wiring. Until those are complete, this adapter is not activated by the HTTP application and the existing fail-closed connect route remains the only exposed behavior.
+
+### 15.12 Bounded reservation reconciliation inventory
+
+The branch now includes a read-only reconciliation planner and PostgreSQL inventory query:
+
+- The repository selects only pending reservations older than a caller-supplied cutoff, orders them oldest-first, and enforces a hard batch limit of 100.
+- Each result is joined to its integration within the same organization. The planner classifies a candidate as **retryable** only when the integration is still a GitHub integration, remains pending, and has the exact reserved version.
+- A missing integration or any kind/status/version mismatch is classified as **superseded**. Superseded candidates must not be retried automatically.
+- The planner returns only tenant/integration/actor identifiers, installation ID, opaque credential reference, timestamps, and a reason. It does not retrieve secret values, mutate reservation state, revoke credentials, or delete vault entries.
+
+This is intentionally an inventory and decision boundary, not a cleanup worker. Age alone cannot prove a vault reference is unused: a vault write may have succeeded before a database failure, or a database commit may have succeeded while its response was lost. Automatic deletion remains prohibited until the selected production vault exposes authenticated reference inspection and idempotent deletion, and a recovery policy can prove that the corresponding integration credential is not active. The next implementation gate is therefore a vault cleanup contract plus concurrency-safe reconciliation execution and real-PostgreSQL tests; no production cleanup job is enabled.
