@@ -567,3 +567,8 @@ The branch now includes a read-only reconciliation planner and PostgreSQL invent
 - The planner returns only tenant/integration/actor identifiers, installation ID, opaque credential reference, timestamps, and a reason. It does not retrieve secret values, mutate reservation state, revoke credentials, or delete vault entries.
 
 This is intentionally an inventory and decision boundary, not a cleanup worker. Age alone cannot prove a vault reference is unused: a vault write may have succeeded before a database failure, or a database commit may have succeeded while its response was lost. Automatic deletion remains prohibited until the selected production vault exposes authenticated reference inspection and idempotent deletion, and a recovery policy can prove that the corresponding integration credential is not active. The next implementation gate is therefore a vault cleanup contract plus concurrency-safe reconciliation execution and real-PostgreSQL tests; no production cleanup job is enabled.
+
+
+### 15.13 Concurrent finalization serialization
+
+A dedicated real-PostgreSQL integration test now races two reservation attempts and two commits for the same organization-bound idempotency identity. It verifies that both reservation callers receive the same opaque credential reference, exactly one commit performs the transition, the competing commit returns the original connected result, and only one external account, credential row, audit record, domain event, and outbox record exist. This validates PostgreSQL row-lock serialization for concurrent retries; it does not authorize vault cleanup or production activation.
