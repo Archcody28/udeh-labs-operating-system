@@ -4,8 +4,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const c = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
   console.log("applied migrations: " + c.rows[0].n);
-  if (c.rows[0].n !== 25) {
-    throw new Error("expected 24 migrations");
+  if (c.rows[0].n !== 26) {
+    throw new Error("expected 26 migrations");
   }
   const r = await pool.query(
     "SELECT 1 FROM schema_migrations WHERE version = '021_billing.sql'",
@@ -54,7 +54,21 @@ try {
   for (const required of ["idempotency_key", "credential_reference", "external_account_id", "status"]) {
     if (!reservationColumns.has(required)) throw new Error("GitHub reservation schema missing " + required);
   }
-  console.log("migrations 021 + 022 + 023 + 024 + 025 verified");
+  const q = await pool.query(
+    "SELECT 1 FROM schema_migrations WHERE version = '026_github_reservation_reconciliation_leases.sql'",
+  );
+  if (q.rowCount !== 1) {
+    throw new Error("026_github_reservation_reconciliation_leases.sql not applied");
+  }
+  const lease = await pool.query(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'github_connection_reservations'`,
+  );
+  const leaseColumns = new Set(lease.rows.map((row) => row.column_name));
+  for (const required of ["reconciliation_claim_token", "reconciliation_claimed_at", "reconciliation_lease_expires_at", "reconciliation_attempt_count"]) {
+    if (!leaseColumns.has(required)) throw new Error("GitHub reconciliation lease schema missing " + required);
+  }
+  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 verified");
 } finally {
   await pool.end();
 }
