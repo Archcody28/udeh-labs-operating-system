@@ -496,3 +496,18 @@ The flow above follows GitHub's official documentation:
 - [Authenticating as a GitHub App installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation) — App JWT, installation access-token generation, Bearer use, and token expiry.
 - [GitHub REST API: Apps endpoints](https://docs.github.com/en/rest/apps/apps) — the installation lookup endpoint requires a JWT; installation-token creation is a separate App-authenticated endpoint.
 
+
+### 15.8 Contract implementation status (2027-01-01)
+
+A provider-neutral deployment choice is not required to implement the cryptographic and HTTP protocol contracts, provided private-key material is injected explicitly and no production composition root loads it. The work branch now contains:
+
+- `githubAppAuth.ts`: an RS256 App JWT signer with bounded claims, an App-authenticated installation validator, an installation-token issuer with response/expiry validation, and a process-local expiry-aware token cache.
+- `GitHubAdapter`: separate App-authenticated installation validation from installation-token-authenticated resource requests. Resource requests attach the Bearer token; a 401 invalidates the cached token and permits one retry. The token is not included in provider results or error messages.
+- Deterministic tests for JWT claims/signature shape, invalid key configuration, App-authenticated installation lookup, installation identity mismatch, token issuance and expiry validation, cache invalidation, authenticated request headers, and bounded 401 retry.
+- The runtime-foundation workflow runs the new deterministic GitHub App authentication test file.
+
+This is a contract implementation, not production activation. No App ID/private key is read from environment variables, no GitHub App adapter is registered by the production composition root, no production token issuer is configured, and no KMS/private-key provider has been selected.
+
+The previous integration connection path stored the literal `installation:<id>` placeholder and could transition an integration to connected without a real credential. That path now fails closed until the state-bound GitHub callback and secure credential lifecycle are implemented. Existing installation-ID-only connect calls must not be treated as successful connections.
+
+The current branch's tests have not been executed in a repository runtime as part of these GitHub-hosted edits. The deterministic tests are wired into CI, but the current workflow only triggers on pushes to `main` or pull requests targeting `main`; this work branch has not been merged and no pull request has been opened. A passing CI result must be obtained before treating this implementation as verified.
