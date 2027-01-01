@@ -6,12 +6,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ConflictError, ValidationError } from "./errors.js";
 import type { GitHubInstallationCallbackResult } from "./githubInstallationConnection.js";
-import type { GitHubAppClient } from "./integrationProviders/githubAppAuth.js";
 
 export interface GitHubInstallationToken {
   value: string;
   expiresAt: Date;
-  permissions: Record<string, string>;
+  permissions: Readonly<Record<string, string>>;
 }
 
 export interface GitHubInstallationTokenIssuer {
@@ -49,7 +48,7 @@ export interface GitHubConnectionCommitInput {
   installation: GitHubInstallationCallbackResult["installation"];
   credentialReference: string;
   credentialExpiresAt: Date;
-  permissions: Record<string, string>;
+  permissions: Readonly<Record<string, string>>;
 }
 
 export interface GitHubConnectionCommitResult {
@@ -98,7 +97,7 @@ export class GitHubInstallationFinalizer {
   constructor(
     private readonly store: GitHubConnectionFinalizationStore,
     private readonly vault: GitHubInstallationCredentialVault,
-    private readonly tokenIssuer: Pick<GitHubAppClient, "createInstallationToken"> | GitHubInstallationTokenIssuer,
+    private readonly tokenIssuer: GitHubInstallationTokenIssuer,
     private readonly createReference: () => string = () => `vaultref:github-installation:${randomUUID()}`,
     private readonly now: () => number = Date.now,
   ) {}
