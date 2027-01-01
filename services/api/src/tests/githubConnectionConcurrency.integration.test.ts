@@ -51,6 +51,17 @@ describe("GitHub connection finalization concurrency (PostgreSQL)", { skip: !has
     assert.equal(reservations[0].status, "pending");
     assert.equal(reservations[1].status, "pending");
 
+    // A successful finalization must retire any outstanding reconciliation lease.
+    const reconciliationClaimToken = randomUUID();
+    await pool.query(
+      `UPDATE github_connection_reservations
+          SET reconciliation_claim_token=$3,
+              reconciliation_claimed_at=now(),
+              reconciliation_lease_expires_at=now()+interval '1 minute'
+        WHERE organization_id=$1 AND idempotency_key=$2`,
+      [ctx.organizationId, idempotencyKey, reconciliationClaimToken],
+    );
+
     const commitInput = {
       idempotencyKey,
       organizationId: ctx.organizationId,
@@ -86,7 +97,7 @@ describe("GitHub connection finalization concurrency (PostgreSQL)", { skip: !has
       [integration.id],
     );
     const reservationsAfter = await pool.query(
-      "SELECT status, external_account_id FROM github_connection_reservations WHERE organization_id=$1 AND idempotency_key=$2",
+      "SELECT status, external_account_id, reconciliation_claim_token, reconciliation_claimed_at, reconciliation_lease_expires_at FROM github_connection_reservations WHERE organization_id=$1 AND idempotency_key=$2",
       [ctx.organizationId, idempotencyKey],
     );
     const audits = await pool.query(
@@ -108,6 +119,9 @@ describe("GitHub connection finalization concurrency (PostgreSQL)", { skip: !has
     assert.equal(reservationsAfter.rowCount, 1);
     assert.equal(reservationsAfter.rows[0].status, "connected");
     assert.equal(String(reservationsAfter.rows[0].external_account_id), results[0].accountId);
+    assert.equal(reservationsAfter.rows[0].reconciliation_claim_token, null);
+    assert.equal(reservationsAfter.rows[0].reconciliation_claimed_at, null);
+    assert.equal(reservationsAfter.rows[0].reconciliation_lease_expires_at, null);
     assert.equal(audits.rowCount, 1);
     assert.equal(events.rowCount, 1);
     assert.equal(outbox.rowCount, 1);
