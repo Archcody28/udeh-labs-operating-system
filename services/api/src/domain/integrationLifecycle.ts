@@ -9,6 +9,7 @@ import { withTransaction, getPool } from "../persistence/db.js";
 import { AuditRepository } from "../persistence/auditRepository.js";
 import { TERMINAL } from "./integrationService.js";
 import { publishDomainEvent } from "./domainEvents.js";
+import { getProvider } from "./integrationProvider.js";
 
 const audits = new AuditRepository();
 
