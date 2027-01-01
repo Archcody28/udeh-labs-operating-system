@@ -70,7 +70,7 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     assert.equal(next.items[0].credentialReference, claimA.items[0].credentialReference);
 
     await a.pool.query(
-      "UPDATE github_connection_reservations SET reconciliation_lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND idempotency_key=$2",
+      "UPDATE github_connection_reservations SET reconciliation_claim_token=COALESCE(reconciliation_claim_token, gen_random_uuid()), reconciliation_claimed_at=now()-interval '2 seconds', reconciliation_lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND idempotency_key=$2",
       [a.organizationId, a.idempotencyKey],
     );
     const recovered = await repository.claimStalePending({ olderThan: cutoff, limit: 1, leaseMs: 60_000 });
