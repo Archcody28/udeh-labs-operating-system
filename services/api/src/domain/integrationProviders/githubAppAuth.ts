@@ -142,11 +142,9 @@ export class GitHubAppClient {
           Authorization: `Bearer ${this.signer.createJwt()}`,
           Accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2022-11-28",
+          ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
         },
-        ...(method === "POST" ? {
-          "Content-Type": "application/json",
-          body: "{}",
-        } : {}),
+        ...(method === "POST" ? { body: "{}" } : {}),
       });
     } catch {
       throw new GitHubAppAuthenticationError("GitHub App request failed");
