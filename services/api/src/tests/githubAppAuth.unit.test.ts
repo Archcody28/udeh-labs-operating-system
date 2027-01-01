@@ -1,7 +1,7 @@
 // Deterministic GitHub App protocol tests; no live credentials or network.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, verify as verifySignature } from "node:crypto";
 import {
   CachedInstallationTokenProvider,
   GitHubAppAuthenticationError,
@@ -13,6 +13,7 @@ import {
 function fixture() {
   const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const privateKeyPem = pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const publicKeyPem = pair.publicKey.export({ type: "spki", format: "pem" }).toString();
   const now = () => Date.parse("2027-01-01T00:00:00.000Z");
   const signer = new GitHubAppJwtSigner({ appId: "12345", privateKeyPem }, now);
   const calls: Array<{ path: string; method: string; headers: Record<string, string>; body?: string }> = [];
@@ -33,18 +34,22 @@ function fixture() {
       };
     },
   };
-  return { signer, calls, transport, now };
+  return { signer, publicKeyPem, calls, transport, now };
 }
 
 describe("GitHub App authentication contracts", () => {
   it("creates a bounded RS256 App JWT with App ID issuer", () => {
-    const { signer } = fixture();
-    const [header, claims, signature] = signer.createJwt().split(".");
+    const { signer, publicKeyPem } = fixture();
+    const jwt = signer.createJwt();
+    const [header, claims, signature] = jwt.split(".");
     assert.deepEqual(JSON.parse(Buffer.from(header, "base64url").toString()), { alg: "RS256", typ: "JWT" });
     const payload = JSON.parse(Buffer.from(claims, "base64url").toString());
     assert.equal(payload.iss, "12345");
     assert.equal(payload.exp - payload.iat, 600);
-    assert.ok(signature.length > 100);
+    assert.equal(
+      verifySignature("RSA-SHA256", Buffer.from(`${header}.${claims}`), publicKeyPem, Buffer.from(signature, "base64url")),
+      true,
+    );
   });
 
   it("rejects missing or malformed private-key configuration", () => {
@@ -102,17 +107,21 @@ describe("GitHub App authentication contracts", () => {
   it("caches until refresh skew, then reissues; supports invalidation", async () => {
     const f = fixture();
     let calls = 0;
+    let clock = f.now();
+    const now = () => clock;
     const client = {
       createInstallationToken: async () => {
         calls++;
-        return { value: `token-${calls}`, expiresAt: new Date(f.now() + 120_000), permissions: {} };
+        return { value: `token-${calls}`, expiresAt: new Date(clock + 120_000), permissions: {} };
       },
     };
-    const provider = new CachedInstallationTokenProvider(client, f.now, 60_000);
+    const provider = new CachedInstallationTokenProvider(client, now, 60_000);
     assert.equal((await provider.getInstallationToken("77")).value, "token-1");
     assert.equal((await provider.getInstallationToken("77")).value, "token-1");
-    provider.invalidate("77");
+    clock += 70_000;
     assert.equal((await provider.getInstallationToken("77")).value, "token-2");
-    assert.equal(calls, 2);
+    provider.invalidate("77");
+    assert.equal((await provider.getInstallationToken("77")).value, "token-3");
+    assert.equal(calls, 3);
   });
 });
