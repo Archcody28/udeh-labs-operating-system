@@ -572,3 +572,8 @@ This is intentionally an inventory and decision boundary, not a cleanup worker. 
 ### 15.13 Concurrent finalization serialization
 
 A dedicated real-PostgreSQL integration test now races two reservation attempts and two commits for the same organization-bound idempotency identity. It verifies that both reservation callers receive the same opaque credential reference, exactly one commit performs the transition, the competing commit returns the original connected result, and only one external account, credential row, audit record, domain event, and outbox record exist. This validates PostgreSQL row-lock serialization for concurrent retries; it does not authorize vault cleanup or production activation.
+
+
+### 15.14 Bounded reconciliation leases
+
+Migration 026 adds a short-lived, expiring claim lease and attempt counter to pending GitHub connection reservations. The PostgreSQL repository claims bounded batches using row locks with `SKIP LOCKED`, allowing multiple workers to coordinate without receiving the same live lease. Expired leases can be reclaimed, and a worker can release only its own still-pending claims. Candidate age is anchored to reservation creation time so updating lease metadata does not make an old reservation permanently ineligible. These leases are coordination only: they do not mark a reservation deleted, revoke a credential, or authorize vault cleanup. Production worker scheduling and vault-specific cleanup remain deferred pending an approved vault contract and hosting identity.
