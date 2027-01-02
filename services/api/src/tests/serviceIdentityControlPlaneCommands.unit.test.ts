@@ -96,10 +96,10 @@ describe("audited service identity control command contracts", () => {
     }), false);
     assert.equal(isValidControlPlaneCommand({
       ...identityCommand, audit: { ...audit, organizationId: "org_b" },
-    }), false);
+    } as unknown as ServiceIdentityControlCommand), false);
     assert.equal(isValidControlPlaneCommand({
       ...identityCommand, expectedVersion: Number.MAX_SAFE_INTEGER + 1,
-    }), false);
+    } as unknown as ServiceIdentityControlCommand), false);
   });
 });
 
