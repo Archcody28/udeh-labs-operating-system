@@ -6,7 +6,7 @@
  * control-plane adapter; the runtime database role remains read-only here.
  */
 import type { AuthPrincipal } from "./principal.js";
-import { membershipIn } from "./principal.js";
+
 
 export type ServiceIdentityControlAction =
   | "service-identity.register"
@@ -28,19 +28,22 @@ export interface ServiceIdentityControlRequest {
  */
 export function canAdministerServiceIdentity(input: ServiceIdentityControlRequest): boolean {
   const { actor, organizationId, action, now } = input;
-  if (!actor || actor.kind !== "human" || !actor.subjectId?.trim()) return false;
+  if (!actor || actor.kind !== "human" || typeof actor.subjectId !== "string" || !actor.subjectId.trim()) return false;
   if (actor.assurance !== "stepped-up") return false;
-  if (!organizationId?.trim() || !(now instanceof Date) || !Number.isFinite(now.getTime())) return false;
-  if (![
+  if (typeof organizationId !== "string" || !organizationId.trim() || !(now instanceof Date) || !Number.isFinite(now.getTime())) return false;
+  if (typeof action !== "string" || ![
     "service-identity.register",
     "service-identity.revoke",
     "secret-consumer-grant.create",
     "secret-consumer-grant.revoke",
   ].includes(action)) return false;
-  if (actor.correlationId?.trim() === "") return false;
+  if (typeof actor.correlationId !== "string" || !actor.correlationId.trim()) return false;
+  if (!Array.isArray(actor.memberships)) return false;
 
-  const membership = membershipIn(actor, organizationId);
-  if (!membership) return false;
+  const membership = actor.memberships.find((item) =>
+    item && item.organizationId === organizationId && item.status === "active"
+  );
+  if (!membership || typeof membership.role !== "string") return false;
   const role = membership.role.trim().toLowerCase();
   return role === "owner" || role === "admin";
 }
