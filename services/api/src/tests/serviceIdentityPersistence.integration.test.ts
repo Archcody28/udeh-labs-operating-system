@@ -152,10 +152,10 @@ describe("service identity and secret consumer grant persistence (PostgreSQL)", 
     const now = new Date();
     const snapshot = await repository.loadSnapshot({ verifiedIdentity, request, now });
     assert.ok(snapshot);
-    assert.equal(snapshot.secret.id, secretResult.rows[0].id);
-    assert.equal(snapshot.secret.organizationId, org.id);
-    assert.equal(snapshot.secret.status, "active");
-    assert.equal(snapshot.secret.version, 1);
+    assert.equal(snapshot.managedResource.id, secretResult.rows[0].id);
+    assert.equal(snapshot.managedResource.organizationId, org.id);
+    assert.equal(snapshot.managedResource.status, "active");
+    assert.equal(snapshot.managedResource.version, 1);
     assert.equal(isSecretUseAuthorized({ service: snapshot.service, grant: snapshot.grant, request, now }), true);
 
     await pool.query(
