@@ -6,6 +6,7 @@
  * expected version and append the immutable audit event in the same database
  * transaction as the mutation. The runtime application role has no write grant.
  */
+import { createHash } from "node:crypto";
 import type { AuthPrincipal } from "./principal.js";
 import { canAdministerServiceIdentity } from "./serviceIdentityControlPlane.js";
 
@@ -191,6 +192,20 @@ export function canonicalServiceIdentityControlCommand(
     default:
       return null;
   }
+}
+
+
+/**
+ * SHA-256 fingerprint of the canonical UTF-8 command representation.
+ * Returns null for invalid commands. Adapters may persist this digest with
+ * their scoped idempotency record, but must still enforce atomicity there.
+ */
+export function serviceIdentityControlCommandDigest(
+  command: ServiceIdentityControlCommand,
+): string | null {
+  const canonical = canonicalServiceIdentityControlCommand(command);
+  if (canonical === null) return null;
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
 
