@@ -5,6 +5,7 @@ import "./ai.unit.test.js";
 import "./engineeringExecution.unit.test.js";
 import "./provider.unit.test.js";
 import "./github.unit.test.js";
+import "./githubInstallationCredentialVault.conformance.unit.test.js";
 import "./billing.unit.test.js";
 import "./notification.unit.test.js";
 import "./observability.unit.test.js";
