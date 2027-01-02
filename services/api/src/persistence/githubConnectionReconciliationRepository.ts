@@ -159,6 +159,57 @@ export class PostgresGitHubConnectionReconciliationRepository {
   }
 
   /**
+   * Re-read the reservation and its integration under row locks immediately
+   * before a caller considers retrying finalization. Returns null when this
+   * worker no longer owns a live lease or the reservation is no longer pending.
+   *
+   * This is a fresh observation, not a durable authorization to retry: the
+   * normal finalization path must still reserve a new fencing generation and
+   * validate the integration again when committing.
+   */
+  async revalidateClaimedReservation(input: {
+    claimToken: string;
+    integrationId: string;
+  }): Promise<GitHubPendingReservationSnapshot | null> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.claimToken)) {
+      throw new Error("valid reconciliation claim token is required");
+    }
+    if (!input.integrationId.trim()) {
+      throw new Error("integration ID is required");
+    }
+    return withTransaction(async (tx) => {
+      const reservationResult = await tx.query(
+        `SELECT organization_id, integration_id, actor_id, integration_version,
+                installation_id, credential_reference, updated_at AS reservation_updated_at
+           FROM github_connection_reservations
+          WHERE integration_id = $1
+            AND reconciliation_claim_token = $2
+            AND status = 'pending'
+            AND reconciliation_lease_expires_at > now()
+          FOR UPDATE`,
+        [input.integrationId, input.claimToken],
+      );
+      const reservation = reservationResult.rows[0];
+      if (!reservation) return null;
+
+      const integrationResult = await tx.query(
+        `SELECT kind, status, version
+           FROM integrations
+          WHERE id = $1 AND organization_id = $2
+          FOR UPDATE`,
+        [reservation.integration_id, reservation.organization_id],
+      );
+      const integration = integrationResult.rows[0];
+      return mapRows([{
+        ...reservation,
+        integration_kind: integration?.kind ?? null,
+        integration_status: integration?.status ?? null,
+        current_integration_version: integration?.version ?? null,
+      }])[0];
+    });
+  }
+
+  /**
    * Extend only leases still owned by this token and not yet expired. An
    * expired lease cannot be revived: a worker must reacquire it with a new
    * token after the normal claim path has made it available.
