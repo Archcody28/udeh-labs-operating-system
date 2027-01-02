@@ -780,3 +780,10 @@ This is a deterministic domain primitive only. It does not store or reserve idem
 Deterministic tests now exercise canonicalization and SHA-256 fingerprinting for all four administrative command variants: service-identity registration, service-identity revocation, consumer-grant creation, and consumer-grant revocation. The tests verify distinct action representations, valid 64-character lowercase hexadecimal digests, and stable retry fingerprints when only the idempotency lookup key or correlation ID changes. They also verify representative action-specific mutation fields change the digest, including identity and grant identifiers, grant purpose, and grant validity start time.
 
 This coverage validates the domain representation only. It does not implement key reservation, concurrent replay arbitration, result persistence, privileged mutation, or same-transaction audit. Those remain mandatory adapter responsibilities and are not enabled by this change.
+
+
+### 15.35 Pure idempotency replay classification (2027-01-02)
+
+The domain exposes a pure classifier for a command digest and an already-retrieved stored digest. It distinguishes a new command (no stored record), an identical replay, reuse of the same scoped key with a different digest, an invalid incoming command, and a malformed stored digest. The classifier does not perform lookup, reserve keys, lock rows, persist results, or decide transaction boundaries.
+
+Adapters must fail closed on malformed stored digests and must scope records by organization, action, and idempotency key. Concurrent requests must be serialized by the adapter's transactional persistence mechanism; the idempotency record, mutation, and immutable audit event must commit atomically. An identical replay returns the original resource/version and must not create a second mutation-success audit event. This helper introduces no database adapter, write privilege, endpoint, production credential, or activation.
