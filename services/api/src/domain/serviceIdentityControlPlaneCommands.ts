@@ -172,5 +172,14 @@ export async function executeServiceIdentityControlCommand(input: {
     return { status: "invalid-command" };
   }
 
+  // Structural validity is not enough: never register an already-expired
+  // identity or create a grant whose expiry has already elapsed. Future
+  // notBefore values remain valid for intentionally scheduled grants.
+  if ((command.action === "service-identity.register" ||
+       command.action === "secret-consumer-grant.create") &&
+      command.expiresAt.getTime() <= now.getTime()) {
+    return { status: "invalid-command" };
+  }
+
   return port.applyAtomically(command);
 }
