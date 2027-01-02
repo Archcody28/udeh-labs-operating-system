@@ -14,6 +14,7 @@ export interface GitHubReconciliationOperationalSummary {
   claimAcquired: number;
   leaseReclaimed: number;
   claimReleased: number;
+  leaseRenewed: number;
   pendingReservations: number;
   activeLeases: number;
   expiredLeases: number;
@@ -283,6 +284,8 @@ export class PostgresGitHubConnectionReconciliationRepository {
            WHERE event_type='lease_reclaimed' AND occurred_at >= $1) AS lease_reclaimed,
          (SELECT count(*)::int FROM github_reconciliation_audit_events
            WHERE event_type='claim_released' AND occurred_at >= $1) AS claim_released,
+         (SELECT count(*)::int FROM github_reconciliation_audit_events
+           WHERE event_type='lease_renewed' AND occurred_at >= $1) AS lease_renewed,
          (SELECT count(*)::int FROM github_connection_reservations
            WHERE status='pending') AS pending_reservations,
          (SELECT count(*)::int FROM github_connection_reservations
@@ -299,6 +302,7 @@ export class PostgresGitHubConnectionReconciliationRepository {
       claimAcquired: Number(row.claim_acquired),
       leaseReclaimed: Number(row.lease_reclaimed),
       claimReleased: Number(row.claim_released),
+      leaseRenewed: Number(row.lease_renewed),
       pendingReservations: Number(row.pending_reservations),
       activeLeases: Number(row.active_leases),
       expiredLeases: Number(row.expired_leases),
