@@ -4,8 +4,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const c = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
   console.log("applied migrations: " + c.rows[0].n);
-  if (c.rows[0].n !== 30) {
-    throw new Error("expected 30 migrations");
+  if (c.rows[0].n !== 31) {
+    throw new Error("expected 31 migrations");
   }
   const r = await pool.query(
     "SELECT 1 FROM schema_migrations WHERE version = '021_billing.sql'",
@@ -128,7 +128,46 @@ try {
   if (renewalConstraint.rowCount !== 1 || !renewalConstraint.rows[0].definition.includes("lease_renewed")) {
     throw new Error("GitHub reconciliation lease renewal audit event type missing");
   }
-  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 + 029 + 030 verified");
+  const serviceIdentityMigration = await pool.query(
+    "SELECT 1 FROM schema_migrations WHERE version = '031_service_identity_and_secret_consumer_grants.sql'",
+  );
+  if (serviceIdentityMigration.rowCount !== 1) {
+    throw new Error("031_service_identity_and_secret_consumer_grants.sql not applied");
+  }
+  const serviceIdentitySchema = await pool.query(
+    `SELECT
+       to_regclass('service_identities') IS NOT NULL AS identities,
+       to_regclass('managed_secrets') IS NOT NULL AS secrets,
+       to_regclass('secret_consumer_grants') IS NOT NULL AS grants,
+       has_table_privilege('udehlabs_app','service_identities','SELECT') AS identity_read,
+       has_table_privilege('udehlabs_app','service_identities','INSERT') AS identity_insert,
+       has_table_privilege('udehlabs_app','managed_secrets','SELECT') AS secret_read,
+       has_table_privilege('udehlabs_app','managed_secrets','UPDATE') AS secret_update,
+       has_table_privilege('udehlabs_app','secret_consumer_grants','SELECT') AS grant_read,
+       has_table_privilege('udehlabs_app','secret_consumer_grants','INSERT') AS grant_insert,
+       has_table_privilege('udehlabs_app','secret_consumer_grants','UPDATE') AS grant_update`,
+  );
+  const serviceGuard = serviceIdentitySchema.rows[0];
+  if (!serviceGuard.identities || !serviceGuard.secrets || !serviceGuard.grants ||
+      !serviceGuard.identity_read || serviceGuard.identity_insert ||
+      !serviceGuard.secret_read || serviceGuard.secret_update ||
+      !serviceGuard.grant_read || serviceGuard.grant_insert || serviceGuard.grant_update) {
+    throw new Error("service identity and secret grant schema or runtime least-privilege grants missing");
+  }
+  const grantConstraints = await pool.query(
+    `SELECT conname FROM pg_constraint
+      WHERE conrelid = 'secret_consumer_grants'::regclass
+        AND conname IN (
+          'secret_consumer_grants_secret_org_fk',
+          'secret_consumer_grants_service_org_fk',
+          'secret_consumer_grants_valid_window',
+          'secret_consumer_grants_operations'
+        )`,
+  );
+  if (grantConstraints.rowCount !== 4) {
+    throw new Error("secret consumer grant tenant and scope constraints missing");
+  }
+  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 + 029 + 030 + 031 verified");
 } finally {
   await pool.end();
 }
