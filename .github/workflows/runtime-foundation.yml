@@ -48,7 +48,7 @@ jobs:
         working-directory: services/api
       - name: Migrate
         run: npm run migrate --prefix services/api
-      - name: Verify migrations (30 applied incl GitHub callback, finalization, immutable audit, credential fencing, and lease renewal)
+      - name: Verify migrations (31 applied incl GitHub callback, finalization, immutable audit, credential fencing, lease renewal, and scoped secret grants)
         run: node scripts/verify-migrations.mjs
         working-directory: services/api
       - name: Integration tests (real PostgreSQL)
@@ -91,6 +91,9 @@ jobs:
         working-directory: services/api
       - name: GitHub reconciliation lease integration (real PostgreSQL)
         run: node --test dist/tests/githubConnectionReconciliation.integration.test.js
+        working-directory: services/api
+      - name: Service identity and secret grant integration (real PostgreSQL)
+        run: node --test dist/tests/serviceIdentityPersistence.integration.test.js
         working-directory: services/api
       - name: Engineering execution integration (real PostgreSQL)
         run: node --test dist/tests/engineeringExecution.integration.test.js
