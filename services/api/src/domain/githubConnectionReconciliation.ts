@@ -30,6 +30,10 @@ export interface GitHubReservationReconciliationItem {
   credentialReference: string;
   reservationUpdatedAt: string;
   disposition: GitHubReservationReconciliationDisposition;
+  /** Vault state cannot be inferred from a pending database reservation. */
+  credentialState: "unknown";
+  /** Reconciliation inventory never authorizes credential deletion. */
+  automaticCleanupAllowed: false;
   reason: string;
 }
 
@@ -49,9 +53,11 @@ export function classifyGitHubPendingReservation(
     credentialReference: row.credentialReference,
     reservationUpdatedAt: row.reservationUpdatedAt.toISOString(),
     disposition: retryable ? "retryable" : "superseded",
+    credentialState: "unknown",
+    automaticCleanupAllowed: false,
     reason: retryable
-      ? "Integration is still pending at the reserved version; retry finalization with the same idempotency identity."
-      : "Integration state or version no longer matches the reservation; do not retry or delete vault material automatically.",
+      ? "Integration is still pending at the reserved version; retry finalization with the same idempotency identity so the reservation issues a newer fencing generation. Vault state remains unknown."
+      : "Integration state or version no longer matches the reservation; do not retry or delete vault material automatically. Vault state remains unknown and requires provider-backed review.",
   };
 }
 
