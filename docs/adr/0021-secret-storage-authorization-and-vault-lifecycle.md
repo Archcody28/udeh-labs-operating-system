@@ -660,3 +660,15 @@ The vault port now distinguishes a definite provider rejection from an unknown w
 A deterministic unit test simulates a provider that persists generation 1 and then returns an unknown outcome. It verifies that no database commit occurs, that retry uses generation 2 and a fresh token, and that only generation 2 is subsequently committed. This tests the caller's recovery contract; it does not prove any real provider's atomic fencing or durability.
 
 Provider adapters must preserve the distinction where their APIs allow it and must never label an uncertain result as a definite rejection. If a provider cannot reliably classify the outcome, it must report `unknown`. No automatic in-process retry is performed because retrying with the same token/generation after an uncertain response is not required for recovery and may obscure the authoritative reservation generation. Production activation remains blocked pending provider selection, provider-backed conformance tests across independent processes, and approved hosting/KMS identity and key provisioning.
+
+
+### 15.21 Reconciliation inventory and credential-state uncertainty (2027-01-02)
+
+Reconciliation output now makes two safety facts explicit for every pending reservation:
+
+- `credentialState` is always `unknown`. A pending database row cannot establish whether a vault write was rejected, persisted before a lost response, or remains in flight.
+- `automaticCleanupAllowed` is always `false`. Neither a retryable nor a superseded classification authorizes deletion or revocation. Superseded rows require provider-backed review; retryable rows may be finalized again only through the normal reservation path, which advances the fencing generation and issues a fresh token.
+
+The stale inventory query now uses reservation `created_at`, matching the lease-claim query. Previously, `listStalePending` filtered and ordered by `updated_at`, while `claimStalePending` used `created_at`. Since claiming a row updates `updated_at`, a claimed-but-still-pending reservation could disappear from the inventory despite remaining stale. The corrected query keeps age anchored to creation time; the returned `reservationUpdatedAt` remains available as operational metadata.
+
+Unit tests assert that every classification preserves unknown credential state and prohibits automatic cleanup. A real-PostgreSQL integration regression test claims old reservations and then verifies that they remain visible in the stale inventory after their `updated_at` timestamps have changed. These controls do not implement a cleanup worker and do not establish provider-side credential state.
