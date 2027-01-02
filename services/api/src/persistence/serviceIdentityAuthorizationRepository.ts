@@ -13,8 +13,16 @@ import type {
 } from "../domain/serviceIdentity.js";
 import { getPool } from "./db.js";
 
+export interface ManagedSecretAuthorizationMetadata {
+  id: string;
+  organizationId: string;
+  status: "active" | "revoked" | "expired";
+  version: number;
+}
+
 export interface SecretUseAuthorizationSnapshot {
   service: ServiceIdentity;
+  secret: ManagedSecretAuthorizationMetadata;
   grant: SecretConsumerGrant;
 }
 
@@ -46,6 +54,8 @@ export class PostgresServiceIdentityAuthorizationRepository {
          si.id AS service_id, si.organization_id, si.workload,
          si.status AS service_status, si.authenticated_at, si.expires_at AS service_expires_at,
          si.proof_type, si.proof_binding_id,
+         ms.id AS managed_secret_id, ms.status AS managed_secret_status,
+         ms.version AS managed_secret_version,
          scg.id AS grant_id, scg.secret_id, scg.service_identity_id,
          scg.purpose, scg.operations, scg.status AS grant_status,
          scg.not_before, scg.expires_at AS grant_expires_at, scg.version AS grant_version
@@ -80,6 +90,13 @@ export class PostgresServiceIdentityAuthorizationRepository {
       proofType: String(row.proof_type),
       proofId: String(row.proof_binding_id),
     };
+    const secret: ManagedSecretAuthorizationMetadata = {
+      id: String(row.managed_secret_id),
+      organizationId: String(row.organization_id),
+      status: row.managed_secret_status === "active" ? "active"
+        : row.managed_secret_status === "revoked" ? "revoked" : "expired",
+      version: Number(row.managed_secret_version),
+    };
     const grant: SecretConsumerGrant = {
       id: String(row.grant_id),
       organizationId: String(row.organization_id),
@@ -94,6 +111,6 @@ export class PostgresServiceIdentityAuthorizationRepository {
       expiresAt: new Date(row.grant_expires_at as Date),
       version: Number(row.grant_version),
     };
-    return { service, grant };
+    return { service, secret, grant };
   }
 }
