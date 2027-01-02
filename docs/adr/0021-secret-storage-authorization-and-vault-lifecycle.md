@@ -700,3 +700,12 @@ This is distinct from merely testing an unrelated token: a token that was valid 
 The aggregate reconciliation operational summary now includes the count of successful `lease_renewed` audit events within the requested reporting window. This completes the summary's coverage of the implemented lease lifecycle events: claim acquisition, expired-lease reclamation, claim release, and lease renewal.
 
 The value is aggregate-only and follows the existing time-window semantics. It exposes no tenant, reservation, claim-token, installation, or credential-reference data. The integration test asserts that a successful renewal appears in the summary. This is reporting only; it does not add scheduling, alerting, or authority to retry or alter credentials.
+
+
+### 15.26 Provider-neutral service identity and consumer-grant policy contracts (2027-01-02)
+
+The domain now defines separate service identity and secret consumer-grant contracts in `services/api/src/domain/serviceIdentity.ts`. The service identity model is distinct from the human/agent `AuthPrincipal` model and carries a stable registered identity, organization binding, workload name, active/revoked status, bounded authentication lifetime, and normalized proof metadata. The verifier interface accepts adapter-specific proof plus audience and correlation ID and returns a branded verified identity. Raw proof material is not part of the normalized identity.
+
+A pure fail-closed policy predicate checks the exact organization, secret, service identity, purpose, operation, grant status, validity window, and grant version. Deterministic tests cover the positive case and denial for revoked/expired identities, missing/revoked/not-yet-valid/expired grants, cross-organization/secret/service/purpose mismatches, missing operation, invalid version, and malformed time or identity input.
+
+This is deliberately a contract and policy slice only. The brand is compile-time plumbing, not cryptographic proof. No proof verifier, service registry, grant repository, grant-management API, secret persistence, audit workflow, or plaintext-release path has been implemented. The predicate does not establish that a service identity was actually authenticated and must only be called after a production verifier and authoritative tenant-scoped repositories are wired. No production service identity or `secret.use` permission is enabled. The deployment-specific verifier and provisioning process remain unresolved.
