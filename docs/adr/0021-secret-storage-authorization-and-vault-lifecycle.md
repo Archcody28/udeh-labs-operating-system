@@ -595,3 +595,26 @@ Real-PostgreSQL tests verify atomic audit records for claims, releases, and expi
 Migration `028_github_reconciliation_audit_immutability.sql` strengthens the append-only guarantee beyond repository convention. PostgreSQL triggers reject row updates and deletes and reject table truncation, including statements issued outside the repository. The migration explicitly grants SELECT and INSERT to the `udehlabs_app` runtime role, then revokes UPDATE, DELETE, and TRUNCATE. This makes the required operational-summary reads and transactional event inserts explicit rather than relying on assumed pre-existing grants.
 
 Migration verification checks both trigger presence and runtime-role privileges. Real-PostgreSQL integration tests attempt UPDATE, DELETE, and TRUNCATE directly and require PostgreSQL to reject each operation. These controls protect against accidental or ordinary application-role mutation; privileged database owners/superusers remain capable of disabling triggers or changing privileges and must be governed through production database administration controls.
+
+### 15.17 Concurrent vault-write fencing gap (2027-01-02)
+
+A focused review of `GitHubInstallationFinalizer.finalize()` identified a race that is not covered by the PostgreSQL reservation/commit concurrency test:
+
+1. Two finalizer processes can call `reserve()` for the same pending idempotency identity. PostgreSQL correctly returns the same stable credential reference to both callers.
+2. Both callers can independently issue installation tokens.
+3. Both callers can call `vault.put(reference, value, expiresAt)` before either database commit completes. The current vault port explicitly permits atomic replacement at the same reference on retry, but it has no generation, fencing token, compare-and-set precondition, or ownership token.
+4. The database row lock ensures only one pending-to-connected transition. It does not prevent the other caller's external vault write from occurring after that transition or overwriting the token associated with the successful commit.
+
+Consequently, the database may report the expiry and permissions from one token while the vault reference contains another token. Both tokens may be independently valid at write time, but the credential/reference metadata pair is not guaranteed to describe the same token. A connected replay is safe only after the reservation is observed as connected; concurrent callers that observed pending are not serialized across token issuance and vault I/O.
+
+**A PostgreSQL-only lease is insufficient.** A worker may pause past lease expiry and resume with a delayed vault write. Preventing stale writers requires the vault's authoritative write operation to reject stale generations/fencing tokens (or provide an equivalent atomic conditional-write contract). A process-local mutex is also insufficient because finalizers may run in separate processes.
+
+Required before this finalization path can be considered concurrency-safe:
+
+- Replace unconditional same-reference replacement with a vault write contract that carries a monotonically ordered or otherwise non-reusable fencing generation and atomically rejects stale writes. The generation must be issued/validated by the authoritative reservation state and enforced by the vault, not merely checked by the caller.
+- Define how a retry obtains a newer generation and how an already-connected reservation prevents further writes. The connected-state check and generation issuance must be race-safe.
+- Ensure the committed database metadata (expiry and permissions) is taken from the exact vault generation that was accepted and cannot be superseded by an older or competing attempt.
+- Add deterministic interleaving tests for two pending workers, delayed stale writes after lease expiry, commit-before-late-write, and vault/database failure boundaries; add integration tests for the chosen conditional-write/fencing semantics.
+- Keep vault I/O outside PostgreSQL transactions. Do not use a long-lived database transaction as a substitute for external fencing.
+
+Until these semantics are implemented and tested, treat the current finalizer as an injected contract/prototype rather than a safe multi-worker production credential handoff. Do not enable production wiring, add a plaintext fallback, or attempt orphan cleanup as a workaround. This finding does not invalidate the database's single-commit idempotency guarantee; it narrows what that guarantee proves.
