@@ -4,6 +4,7 @@ import type { AuthPrincipal } from "../domain/principal.js";
 import {
   controlPlaneAuditContext,
   isValidControlPlaneCommand,
+  executeServiceIdentityControlCommand,
   type ServiceIdentityControlCommand,
 } from "../domain/serviceIdentityControlPlaneCommands.js";
 
@@ -99,5 +100,52 @@ describe("audited service identity control command contracts", () => {
     assert.equal(isValidControlPlaneCommand({
       ...identityCommand, expectedVersion: Number.MAX_SAFE_INTEGER + 1,
     }), false);
+  });
+});
+
+
+describe("service identity control command execution gate", () => {
+  it("does not call the persistence port when the actor lacks stepped-up authority", async () => {
+    let calls = 0;
+    const result = await executeServiceIdentityControlCommand({
+      actor: { ...actor, assurance: "password" },
+      command: identityCommand,
+      now: new Date("2027-01-02T10:00:00.000Z"),
+      port: { async applyAtomically() { calls += 1; return { status: "applied", resourceId: "svc_1", version: 1 }; } },
+    });
+    assert.deepEqual(result, { status: "denied" });
+    assert.equal(calls, 0);
+  });
+
+  it("rejects audit actor substitution before reaching the persistence port", async () => {
+    let calls = 0;
+    const command = {
+      ...identityCommand,
+      audit: { ...audit, actorId: "different_user" },
+    };
+    const result = await executeServiceIdentityControlCommand({
+      actor,
+      command,
+      now: new Date("2027-01-02T10:00:00.000Z"),
+      port: { async applyAtomically() { calls += 1; return { status: "applied", resourceId: "svc_1", version: 1 }; } },
+    });
+    assert.deepEqual(result, { status: "invalid-command" });
+    assert.equal(calls, 0);
+  });
+
+  it("passes an authorized, valid command to the atomic adapter exactly once", async () => {
+    let calls = 0;
+    const result = await executeServiceIdentityControlCommand({
+      actor,
+      command: identityCommand,
+      now: new Date("2027-01-02T10:00:00.000Z"),
+      port: { async applyAtomically(command) {
+        calls += 1;
+        assert.equal(command, identityCommand);
+        return { status: "applied", resourceId: command.identityId, version: 1 };
+      } },
+    });
+    assert.deepEqual(result, { status: "applied", resourceId: "svc_1", version: 1 });
+    assert.equal(calls, 1);
   });
 });
