@@ -18,6 +18,25 @@ export interface GitHubInstallationTokenIssuer {
 }
 
 /** Production implementations must be backed by the approved secure vault/KMS. */
+/**
+ * A vault adapter may report a definite rejection or an unknown outcome.
+ * "unknown" means the provider may have committed the write before a timeout,
+ * connection loss, or lost response. Neither outcome authorizes DB commit.
+ * A retry must obtain a fresh reservation generation and issue a fresh token;
+ * the vault's atomic fencing check must reject any delayed older write.
+ */
+export class GitHubVaultWriteError extends Error {
+  constructor(
+    readonly outcome: "rejected" | "unknown",
+    message = outcome === "unknown"
+      ? "GitHub credential vault write outcome is unknown"
+      : "GitHub credential vault rejected the write",
+  ) {
+    super(message);
+    this.name = "GitHubVaultWriteError";
+  }
+}
+
 export interface GitHubInstallationCredentialVault {
   /**
    * Atomically accept only a generation greater than the generation currently
@@ -26,6 +45,14 @@ export interface GitHubInstallationCredentialVault {
    * must be rejected. Older generations must never overwrite newer ones.
    *
    * This check must be enforced by the vault itself, not by the caller.
+   *
+   * A rejected promise means the write was not confirmed. Adapters should use
+   * GitHubVaultWriteError("rejected") only when non-application is certain and
+   * GitHubVaultWriteError("unknown") when the provider may have applied it.
+   * The finalizer never commits after either error and never assumes an unknown
+   * outcome was rolled back. A later attempt reserves a newer generation and
+   * issues a fresh token; delayed writes from the older generation must fail
+   * atomically at the vault.
    */
   put(reference: string, generation: number, value: string, expiresAt: Date): Promise<void>;
 }
