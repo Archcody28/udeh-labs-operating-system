@@ -631,3 +631,17 @@ The branch now implements the database and domain portions of the fencing contra
 - Migration verification now requires migration 029 and checks the generation column's type.
 
 This closes the application/database coordination gap only when the injected vault enforces the specified atomic generation check. No production vault adapter currently exists, and a fake/unit-test vault cannot prove that an external KMS or secret manager implements compare-and-set semantics correctly. Production activation remains blocked until a selected vault's authoritative conditional-write behavior is implemented and contract-tested, including same-generation idempotency, stale-generation rejection, durability across process restarts, and the exact accepted-generation/metadata relationship. The deployment platform, workload identity, KMS/private-key provisioning, and production composition root remain unresolved. No production credentials have been activated.
+
+### 15.19 Reusable vault-adapter conformance suite (2027-01-02)
+
+A reusable contract runner now exists at `services/api/src/tests/githubInstallationCredentialVault.conformance.ts`. A concrete adapter test registers the runner with a factory that creates an isolated test namespace, exposes a test-only inspection probe, and can reopen a fresh adapter instance over the same backing store.
+
+The suite verifies:
+- a generation and exact payload are stored;
+- repeating the exact same generation, value, and expiry is idempotent;
+- a different payload or expiry at the same generation is rejected without changing stored state;
+- an older generation is rejected without changing the newer value;
+- non-positive, fractional, NaN, and unsafe generations are rejected;
+- a fresh adapter instance observes the same generation and payload, and still rejects an older generation after reopening.
+
+The current registration uses a deterministic in-memory reference adapter solely to exercise the reusable test runner. It does **not** demonstrate durable persistence or prove a production provider's atomicity. Future provider adapters must register the same suite against an isolated provider test account and durable backing store. Their test-only inspection mechanism must not become a production plaintext-read API. The adapter's conditional generation check must be enforced atomically by the provider, not by a process-local mutex or a read-then-write sequence. Production approval additionally requires provider-specific evidence for atomic compare-and-set behavior, durability across independent adapter instances/processes, and safe handling of provider timeouts with unknown write outcomes.
