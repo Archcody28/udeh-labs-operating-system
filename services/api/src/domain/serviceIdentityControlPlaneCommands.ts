@@ -208,6 +208,30 @@ export function serviceIdentityControlCommandDigest(
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
+export type ServiceIdentityControlIdempotencyDecision =
+  | "new-command"
+  | "replayed"
+  | "idempotency-conflict"
+  | "invalid-command"
+  | "invalid-stored-digest";
+
+/**
+ * Pure comparison for an adapter after it has looked up the scoped idempotency
+ * record. This does not perform lookup, locking, or persistence: adapters must
+ * serialize concurrent claims and commit the idempotency record, mutation and
+ * immutable audit event atomically.
+ */
+export function classifyServiceIdentityControlIdempotency(
+  storedDigest: string | null,
+  command: ServiceIdentityControlCommand,
+): ServiceIdentityControlIdempotencyDecision {
+  const requestedDigest = serviceIdentityControlCommandDigest(command);
+  if (requestedDigest === null) return "invalid-command";
+  if (storedDigest === null) return "new-command";
+  if (!/^[a-f0-9]{64}$/.test(storedDigest)) return "invalid-stored-digest";
+  return storedDigest === requestedDigest ? "replayed" : "idempotency-conflict";
+}
+
 
 export type ServiceIdentityControlExecutionResult =
   | ServiceIdentityControlResult
