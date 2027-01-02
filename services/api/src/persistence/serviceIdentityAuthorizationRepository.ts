@@ -22,7 +22,7 @@ export interface ManagedSecretAuthorizationMetadata {
 
 export interface SecretUseAuthorizationSnapshot {
   service: ServiceIdentity;
-  secret: ManagedSecretAuthorizationMetadata;
+  managedResource: ManagedSecretAuthorizationMetadata;
   grant: SecretConsumerGrant;
 }
 
@@ -90,7 +90,7 @@ export class PostgresServiceIdentityAuthorizationRepository {
       proofType: String(row.proof_type),
       proofId: String(row.proof_binding_id),
     };
-    const secret: ManagedSecretAuthorizationMetadata = {
+    const managedResource: ManagedSecretAuthorizationMetadata = {
       id: String(row.managed_secret_id),
       organizationId: String(row.organization_id),
       status: row.managed_secret_status === "active" ? "active"
@@ -111,6 +111,6 @@ export class PostgresServiceIdentityAuthorizationRepository {
       expiresAt: new Date(row.grant_expires_at as Date),
       version: Number(row.grant_version),
     };
-    return { service, secret, grant };
+    return { service, managedResource, grant };
   }
 }
