@@ -168,6 +168,27 @@ describe("GitHub installation credential handoff", () => {
     assert.equal(f.store.commits.length, 1);
   });
 
+  it("recovers when the database commit succeeds but its response is lost", async () => {
+    const f = fixture();
+    const commit = f.store.commit.bind(f.store);
+    f.store.commit = async (input) => {
+      await commit(input);
+      throw new Error("database response lost");
+    };
+
+    await assert.rejects(() => f.finalizer.finalize(callback), /database response lost/);
+    assert.equal(f.store.reservations.values().next().value?.status, "connected");
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.tokenCalls(), 1);
+
+    f.store.commit = commit;
+    const replay = await f.finalizer.finalize(callback);
+    assert.equal(replay.duplicate, true);
+    assert.equal(replay.credentialReference, f.writes[0].reference);
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.tokenCalls(), 1);
+  });
+
   it("does not commit when vault storage fails", async () => {
     const f = fixture();
     const failingVault: GitHubInstallationCredentialVault = {
