@@ -25,7 +25,7 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
           input.installationId, input.idempotencyKey, input.proposedCredentialReference],
       );
       const result = await tx.query(
-        `SELECT integration_id, actor_id, integration_version, installation_id,
+        `SELECT id, integration_id, actor_id, integration_version, installation_id,
                 credential_reference, status, external_account_id,
                 credential_write_generation
            FROM github_connection_reservations
