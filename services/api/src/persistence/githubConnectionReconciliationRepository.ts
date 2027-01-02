@@ -67,8 +67,8 @@ export class PostgresGitHubConnectionReconciliationRepository {
          FROM github_connection_reservations r
          LEFT JOIN integrations i
            ON i.id = r.integration_id AND i.organization_id = r.organization_id
-        WHERE r.status = 'pending' AND r.updated_at <= $1
-        ORDER BY r.updated_at ASC, r.id ASC
+        WHERE r.status = 'pending' AND r.created_at <= $1
+        ORDER BY r.created_at ASC, r.id ASC
         LIMIT $2`,
       [input.olderThan, limit],
     );
