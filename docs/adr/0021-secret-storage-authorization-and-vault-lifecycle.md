@@ -709,3 +709,18 @@ The domain now defines separate service identity and secret consumer-grant contr
 A pure fail-closed policy predicate checks the exact organization, secret, service identity, purpose, operation, grant status, validity window, and grant version. Deterministic tests cover the positive case and denial for revoked/expired identities, missing/revoked/not-yet-valid/expired grants, cross-organization/secret/service/purpose mismatches, missing operation, invalid version, and malformed time or identity input.
 
 This is deliberately a contract and policy slice only. The brand is compile-time plumbing, not cryptographic proof. No proof verifier, service registry, grant repository, grant-management API, secret persistence, audit workflow, or plaintext-release path has been implemented. The predicate does not establish that a service identity was actually authenticated and must only be called after a production verifier and authoritative tenant-scoped repositories are wired. No production service identity or `secret.use` permission is enabled. The deployment-specific verifier and provisioning process remain unresolved.
+
+
+### 15.27 Tenant-bound service identity and secret-grant persistence schema (2027-01-02)
+
+Migration `031_service_identity_and_secret_consumer_grants.sql` adds three metadata-only tables:
+
+- `service_identities` stores organization-bound registered workload identities, normalized proof-binding metadata, active/revoked status, and a version. The uniqueness constraint prevents duplicate proof bindings within an organization.
+- `managed_secrets` stores an organization-bound opaque vault reference and active/revoked/expired metadata. It stores no plaintext, ciphertext, wrapped data-encryption key, or provider credential.
+- `secret_consumer_grants` binds one organization, one managed secret, one registered service identity, one exact purpose, the supported operation set, status, validity window, and optimistic version.
+
+Composite foreign keys require both the referenced secret and service identity to belong to the grant's organization. Database constraints reject invalid validity windows and operations other than the currently supported `use` operation. A unique scope constraint prevents duplicate grant rows for the same organization/secret/service/purpose tuple.
+
+The `udehlabs_app` runtime role receives SELECT only on these three tables. It cannot directly insert, update, delete, or truncate identity, secret, or grant metadata. This is intentional: no service-registration or grant-management control plane has yet been approved. Provisioning and revocation therefore remain unavailable through the runtime application until an audited administrative boundary is designed. The migration verifier checks the new schema, composite tenant constraints, and least-privilege grants. A real-PostgreSQL integration test checks valid insertion, cross-tenant reference rejection, unsupported operations, invalid time windows, and runtime privileges.
+
+This schema does not authenticate service proofs, establish a production identity, authorize plaintext release, or implement a KMS/vault adapter. It provides database-enforced tenant consistency for the later verifier and grant repositories without making caller-supplied identity data trusted. Production `secret.use` remains disabled.
