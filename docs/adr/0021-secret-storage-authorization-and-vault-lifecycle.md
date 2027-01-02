@@ -618,3 +618,16 @@ Required before this finalization path can be considered concurrency-safe:
 - Keep vault I/O outside PostgreSQL transactions. Do not use a long-lived database transaction as a substitute for external fencing.
 
 Until these semantics are implemented and tested, treat the current finalizer as an injected contract/prototype rather than a safe multi-worker production credential handoff. Do not enable production wiring, add a plaintext fallback, or attempt orphan cleanup as a workaround. This finding does not invalidate the database's single-commit idempotency guarantee; it narrows what that guarantee proves.
+
+### 15.18 Fenced credential writes and reservation generations (2027-01-02)
+
+The branch now implements the database and domain portions of the fencing contract identified in Section 15.17:
+
+- Migration `029_github_credential_write_fencing.sql` adds a non-negative, monotonically advanced `credential_write_generation` to each reservation.
+- Every reservation call that observes a pending row advances the generation while holding that row's PostgreSQL lock. A connected replay returns the existing generation and does not advance it.
+- The finalizer passes the generation to the injected vault port. The port contract requires the vault to atomically reject an older generation and to reject a conflicting payload that reuses the same generation. Repeating the exact same generation and payload must be idempotent.
+- The PostgreSQL commit adapter accepts a pending finalization only when its generation equals the reservation's current generation. A delayed worker therefore cannot commit metadata for a generation superseded by a later reservation attempt.
+- Deterministic unit coverage forces a delayed generation-1 vault write to resume after generation 2 has been accepted and verifies that the stale write is rejected. PostgreSQL integration coverage verifies generation advancement and rejection of a stale commit.
+- Migration verification now requires migration 029 and checks the generation column's type.
+
+This closes the application/database coordination gap only when the injected vault enforces the specified atomic generation check. No production vault adapter currently exists, and a fake/unit-test vault cannot prove that an external KMS or secret manager implements compare-and-set semantics correctly. Production activation remains blocked until a selected vault's authoritative conditional-write behavior is implemented and contract-tested, including same-generation idempotency, stale-generation rejection, durability across process restarts, and the exact accepted-generation/metadata relationship. The deployment platform, workload identity, KMS/private-key provisioning, and production composition root remain unresolved. No production credentials have been activated.
