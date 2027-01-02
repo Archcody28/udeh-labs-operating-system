@@ -5,6 +5,7 @@ import {
   controlPlaneAuditContext,
   isValidControlPlaneCommand,
   canonicalServiceIdentityControlCommand,
+  serviceIdentityControlCommandDigest,
   executeServiceIdentityControlCommand,
   type ServiceIdentityControlCommand,
 } from "../domain/serviceIdentityControlPlaneCommands.js";
@@ -157,6 +158,25 @@ describe("audited service identity control command contracts", () => {
       expectedVersion: 1,
     } as unknown as ServiceIdentityControlCommand), canonical);
     assert.equal(canonicalServiceIdentityControlCommand({
+      ...identityCommand,
+      expiresAt: new Date(Number.NaN),
+    } as unknown as ServiceIdentityControlCommand), null);
+  });
+
+  it("computes a stable SHA-256 digest over the exact canonical UTF-8 representation", () => {
+    assert.equal(
+      serviceIdentityControlCommandDigest(identityCommand),
+      "6e5d41e12b6e96f63ddc730e4df5d13c68aadb606ff53c98b392e07f32e6bb19",
+    );
+    assert.equal(serviceIdentityControlCommandDigest({
+      ...identityCommand,
+      audit: { ...audit, correlationId: "corr_retry_2" },
+    }), serviceIdentityControlCommandDigest(identityCommand));
+    assert.notEqual(serviceIdentityControlCommandDigest({
+      ...identityCommand,
+      workload: "different-worker",
+    }), serviceIdentityControlCommandDigest(identityCommand));
+    assert.equal(serviceIdentityControlCommandDigest({
       ...identityCommand,
       expiresAt: new Date(Number.NaN),
     } as unknown as ServiceIdentityControlCommand), null);
