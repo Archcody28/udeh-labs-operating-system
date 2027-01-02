@@ -182,6 +182,74 @@ describe("audited service identity control command contracts", () => {
     } as unknown as ServiceIdentityControlCommand), null);
   });
 
+  it("canonicalizes and fingerprints all four command actions independently", () => {
+    const commands: ServiceIdentityControlCommand[] = [
+      identityCommand,
+      {
+        action: "service-identity.revoke",
+        organizationId: "org_a",
+        idempotencyKey: "idem_identity_revoke",
+        expectedVersion: 4,
+        identityId: "svc_1",
+        audit,
+      },
+      {
+        action: "secret-consumer-grant.create",
+        organizationId: "org_a",
+        idempotencyKey: "idem_grant_create",
+        expectedVersion: 0,
+        grantId: "grant_1",
+        secretId: "secret_1",
+        serviceIdentityId: "svc_1",
+        purpose: "invoice-processing",
+        operations: ["use"],
+        notBefore: new Date("2027-01-03T00:00:00.000Z"),
+        expiresAt: new Date("2027-03-03T00:00:00.000Z"),
+        audit,
+      },
+      {
+        action: "secret-consumer-grant.revoke",
+        organizationId: "org_a",
+        idempotencyKey: "idem_grant_revoke",
+        expectedVersion: 7,
+        grantId: "grant_1",
+        audit,
+      },
+    ];
+
+    const canonicalValues = commands.map(canonicalServiceIdentityControlCommand);
+    const digests = commands.map(serviceIdentityControlCommandDigest);
+    assert.equal(new Set(canonicalValues).size, 4);
+    assert.equal(new Set(digests).size, 4);
+    for (const command of commands) {
+      assert.equal(isValidControlPlaneCommand(command), true);
+      assert.match(serviceIdentityControlCommandDigest(command) ?? "", /^[a-f0-9]{64}$/);
+      assert.equal(serviceIdentityControlCommandDigest({
+        ...command,
+        idempotencyKey: "different-lookup-key",
+        audit: { ...command.audit, correlationId: "corr_retry_different" },
+      }), serviceIdentityControlCommandDigest(command));
+    }
+
+    const identityRevoke = commands[1]!;
+    assert.notEqual(serviceIdentityControlCommandDigest({
+      ...identityRevoke, identityId: "svc_other",
+    }), serviceIdentityControlCommandDigest(identityRevoke));
+
+    const grantCreate = commands[2]!;
+    assert.notEqual(serviceIdentityControlCommandDigest({
+      ...grantCreate, purpose: "different-purpose",
+    }), serviceIdentityControlCommandDigest(grantCreate));
+    assert.notEqual(serviceIdentityControlCommandDigest({
+      ...grantCreate, notBefore: new Date("2027-01-04T00:00:00.000Z"),
+    }), serviceIdentityControlCommandDigest(grantCreate));
+
+    const grantRevoke = commands[3]!;
+    assert.notEqual(serviceIdentityControlCommandDigest({
+      ...grantRevoke, grantId: "grant_other",
+    }), serviceIdentityControlCommandDigest(grantRevoke));
+  });
+
   it("rejects missing idempotency, mismatched tenant audit and invalid version", () => {
     assert.equal(isValidControlPlaneCommand({
       ...identityCommand, idempotencyKey: " ",
