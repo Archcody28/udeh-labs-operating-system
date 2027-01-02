@@ -4,8 +4,8 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const c = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
   console.log("applied migrations: " + c.rows[0].n);
-  if (c.rows[0].n !== 29) {
-    throw new Error("expected 28 migrations");
+  if (c.rows[0].n !== 30) {
+    throw new Error("expected 30 migrations");
   }
   const r = await pool.query(
     "SELECT 1 FROM schema_migrations WHERE version = '021_billing.sql'",
@@ -116,7 +116,19 @@ try {
   if (fencingColumn.rowCount !== 1 || fencingColumn.rows[0].data_type !== "bigint") {
     throw new Error("GitHub credential write fencing generation column missing or invalid");
   }
-  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 + 029 verified");
+  const renewalMigration = await pool.query(
+    "SELECT 1 FROM schema_migrations WHERE version = '030_github_reconciliation_lease_renewal_audit.sql'",
+  );
+  if (renewalMigration.rowCount !== 1) {
+    throw new Error("030_github_reconciliation_lease_renewal_audit.sql not applied");
+  }
+  const renewalConstraint = await pool.query(
+    "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = 'github_reconciliation_audit_events'::regclass AND conname = 'github_reconciliation_audit_events_event_type_check'",
+  );
+  if (renewalConstraint.rowCount !== 1 || !renewalConstraint.rows[0].definition.includes("lease_renewed")) {
+    throw new Error("GitHub reconciliation lease renewal audit event type missing");
+  }
+  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 + 029 + 030 verified");
 } finally {
   await pool.end();
 }
