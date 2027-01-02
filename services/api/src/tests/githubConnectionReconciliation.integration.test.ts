@@ -156,6 +156,49 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     );
   });
 
+  it("revalidates live claim ownership and current integration state before retry planning", async () => {
+    const { PostgresGitHubConnectionReconciliationRepository } = await import("../persistence/githubConnectionReconciliationRepository.js");
+    const { classifyGitHubPendingReservation } = await import("../domain/githubConnectionReconciliation.js");
+    const created = await createReservation(3);
+    const repository = new PostgresGitHubConnectionReconciliationRepository();
+    const claim = await repository.claimStalePending({
+      olderThan: new Date(Date.now() - 60 * 60 * 1000),
+      limit: 10,
+      leaseMs: 60_000,
+    });
+    const claimedItem = claim.items.find((item) => item.integrationId === created.integrationId);
+    assert.ok(claimedItem);
+
+    const fresh = await repository.revalidateClaimedReservation({
+      claimToken: claim.claimToken,
+      integrationId: created.integrationId,
+    });
+    assert.ok(fresh);
+    assert.equal(fresh.integrationStatus, "pending");
+    assert.equal(fresh.currentIntegrationVersion, fresh.integrationVersion);
+    assert.equal(classifyGitHubPendingReservation(fresh).disposition, "retryable");
+
+    // Change the integration after the initial claim snapshot. Revalidation
+    // must return current DB state, not the stale status captured at claim time.
+    await created.pool.query(
+      "UPDATE integrations SET status='connected', version=version+1, updated_at=now() WHERE id=$1",
+      [created.integrationId],
+    );
+    const changed = await repository.revalidateClaimedReservation({
+      claimToken: claim.claimToken,
+      integrationId: created.integrationId,
+    });
+    assert.ok(changed);
+    assert.equal(changed.integrationStatus, "connected");
+    assert.equal(classifyGitHubPendingReservation(changed).disposition, "superseded");
+
+    assert.equal(await repository.revalidateClaimedReservation({
+      claimToken: randomUUID(),
+      integrationId: created.integrationId,
+    }), null);
+    assert.equal(await repository.releaseClaim(claim.claimToken), claim.items.length);
+  });
+
   it("validates bounded lease durations and claim tokens", async () => {
     const { PostgresGitHubConnectionReconciliationRepository } = await import("../persistence/githubConnectionReconciliationRepository.js");
     const repository = new PostgresGitHubConnectionReconciliationRepository();
