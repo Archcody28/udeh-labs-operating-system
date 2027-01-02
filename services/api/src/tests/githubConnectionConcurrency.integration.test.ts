@@ -50,6 +50,8 @@ describe("GitHub connection finalization concurrency (PostgreSQL)", { skip: !has
     assert.equal(reservations[1].credentialReference, credentialReference);
     assert.equal(reservations[0].status, "pending");
     assert.equal(reservations[1].status, "pending");
+    assert.equal(reservations[0].writeGeneration, 1);
+    assert.equal(reservations[1].writeGeneration, 2);
 
     // A successful finalization must retire any outstanding reconciliation lease.
     const reconciliationClaimToken = randomUUID();
@@ -75,6 +77,7 @@ describe("GitHub connection finalization concurrency (PostgreSQL)", { skip: !has
         accountType: "Organization",
       },
       credentialReference,
+      writeGeneration: reservations[1].writeGeneration,
       credentialExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
       permissions: { contents: "read", metadata: "read" },
     };
