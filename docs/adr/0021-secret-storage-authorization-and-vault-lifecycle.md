@@ -672,3 +672,11 @@ Reconciliation output now makes two safety facts explicit for every pending rese
 The stale inventory query now uses reservation `created_at`, matching the lease-claim query. Previously, `listStalePending` filtered and ordered by `updated_at`, while `claimStalePending` used `created_at`. Since claiming a row updates `updated_at`, a claimed-but-still-pending reservation could disappear from the inventory despite remaining stale. The corrected query keeps age anchored to creation time; the returned `reservationUpdatedAt` remains available as operational metadata.
 
 Unit tests assert that every classification preserves unknown credential state and prohibits automatic cleanup. A real-PostgreSQL integration regression test claims old reservations and then verifies that they remain visible in the stale inventory after their `updated_at` timestamps have changed. These controls do not implement a cleanup worker and do not establish provider-side credential state.
+
+### 15.22 Fenced reconciliation lease renewal (2027-01-02)
+
+Reconciliation workers can extend a lease only while all of the following remain true in the same conditional database update: the reservation is still pending, the supplied claim token is still the current owner token, and the existing lease has not expired. A worker whose lease has expired cannot revive it, even if no replacement worker has claimed the reservation yet. It must use the ordinary claim path, which creates a new claim token and records a new acquisition/reclaim event.
+
+Lease durations are bounded to 1–15 minutes, matching the initial claim contract. A successful renewal and its append-only `lease_renewed` audit event commit in one transaction. A stale token, expired lease, or reservation no longer pending produces a zero-row result and no audit event. The renewal migration extends the audit event constraint without weakening the existing append-only triggers or application-role grants.
+
+Real-PostgreSQL integration coverage verifies that the active owner can renew, an unrelated token cannot renew, and an expired owner cannot revive its lease before another claim reclaims it. This remains coordination-only: renewal does not authorize a retry, vault inspection, deletion, revocation, or any change to credential state.
