@@ -6,6 +6,7 @@ import {
   isValidControlPlaneCommand,
   canonicalServiceIdentityControlCommand,
   serviceIdentityControlCommandDigest,
+  classifyServiceIdentityControlIdempotency,
   executeServiceIdentityControlCommand,
   type ServiceIdentityControlCommand,
 } from "../domain/serviceIdentityControlPlaneCommands.js";
@@ -180,6 +181,21 @@ describe("audited service identity control command contracts", () => {
       ...identityCommand,
       expiresAt: new Date(Number.NaN),
     } as unknown as ServiceIdentityControlCommand), null);
+  });
+
+  it("classifies new, replayed, conflicting and malformed idempotency records", () => {
+    const digest = serviceIdentityControlCommandDigest(identityCommand)!;
+    assert.equal(classifyServiceIdentityControlIdempotency(null, identityCommand), "new-command");
+    assert.equal(classifyServiceIdentityControlIdempotency(digest, identityCommand), "replayed");
+    assert.equal(classifyServiceIdentityControlIdempotency(
+      "0".repeat(64), identityCommand,
+    ), "idempotency-conflict");
+    assert.equal(classifyServiceIdentityControlIdempotency("not-a-digest", identityCommand),
+      "invalid-stored-digest");
+    assert.equal(classifyServiceIdentityControlIdempotency(null, {
+      ...identityCommand,
+      expiresAt: new Date(Number.NaN),
+    } as unknown as ServiceIdentityControlCommand), "invalid-command");
   });
 
   it("canonicalizes and fingerprints all four command actions independently", () => {
