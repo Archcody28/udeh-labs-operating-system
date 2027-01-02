@@ -158,6 +158,42 @@ export class PostgresGitHubConnectionReconciliationRepository {
     return { claimToken, leaseExpiresAt, items: mapRows(rows) };
   }
 
+  /**
+   * Extend only leases still owned by this token and not yet expired. An
+   * expired lease cannot be revived: a worker must reacquire it with a new
+   * token after the normal claim path has made it available.
+   */
+  async renewClaim(claimToken: string, leaseMs = 60_000): Promise<number> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claimToken)) {
+      throw new Error("valid reconciliation claim token is required");
+    }
+    if (!Number.isInteger(leaseMs) || leaseMs < 1_000 || leaseMs > 900_000) {
+      throw new Error("reconciliation lease must be between 1000 and 900000 milliseconds");
+    }
+    return withTransaction(async (tx) => {
+      const result = await tx.query(
+        `UPDATE github_connection_reservations
+            SET reconciliation_lease_expires_at = now() + ($2 * interval '1 millisecond')
+          WHERE reconciliation_claim_token = $1
+            AND status = 'pending'
+            AND reconciliation_lease_expires_at > now()
+          RETURNING id, organization_id, reconciliation_attempt_count,
+                    reconciliation_lease_expires_at`,
+        [claimToken, leaseMs],
+      );
+      for (const row of result.rows) {
+        await tx.query(
+          `INSERT INTO github_reconciliation_audit_events
+             (organization_id, reservation_id, event_type, attempt_count, lease_expires_at)
+           VALUES ($1,$2,'lease_renewed',$3,$4)`,
+          [row.organization_id, row.id, row.reconciliation_attempt_count,
+            row.reconciliation_lease_expires_at],
+        );
+      }
+      return result.rowCount ?? 0;
+    });
+  }
+
   /** Release only this worker's still-pending leases and audit each release atomically. */
   async releaseClaim(claimToken: string): Promise<number> {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(claimToken)) {
