@@ -100,6 +100,17 @@ export function registerGitHubInstallationCredentialVaultConformance(
       });
     });
 
+    it("rejects non-positive, fractional, or unsafe generations", async () => {
+      const harness = await createHarness();
+      const expiresAt = new Date("2027-02-01T00:00:00.000Z");
+      for (const generation of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN]) {
+        await assert.rejects(
+          () => harness.vault.put("vaultref:conformance:invalid-generation", generation, "test-payload", expiresAt),
+        );
+      }
+      assert.equal(await harness.inspect("vaultref:conformance:invalid-generation"), null);
+    });
+
     it("preserves generation and payload across a fresh adapter instance", async () => {
       const harness = await createHarness();
       const expiresAt = new Date("2027-02-01T00:00:00.000Z");
