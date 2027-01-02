@@ -64,6 +64,7 @@ export type ServiceIdentityControlCommand =
 
 export type ServiceIdentityControlResult =
   | { status: "applied"; resourceId: string; version: number }
+  | { status: "replayed"; resourceId: string; version: number }
   | { status: "conflict" }
   | { status: "idempotency-conflict" }
   | { status: "not-found" };
@@ -136,6 +137,59 @@ export function isValidControlPlaneCommand(command: ServiceIdentityControlComman
       return command.expectedVersion >= 1 && nonblank(command.grantId);
     default:
       return false;
+  }
+}
+
+
+/**
+ * Stable semantic representation for an adapter's idempotency digest.
+ * The idempotency key is the lookup key, not part of its own digest.
+ * Correlation IDs are intentionally excluded so a safe client retry may use
+ * a new request correlation while still identifying the same command.
+ * Actor, tenant, action, version precondition and every mutation field remain
+ * part of the representation. Adapters must hash these exact UTF-8 bytes and
+ * scope the idempotency record by organization, action and idempotency key.
+ */
+export function canonicalServiceIdentityControlCommand(
+  command: ServiceIdentityControlCommand,
+): string | null {
+  if (!isValidControlPlaneCommand(command)) return null;
+
+  const authority = [
+    command.organizationId,
+    command.audit.actorId,
+    command.audit.principalType,
+    command.action,
+    command.expectedVersion,
+  ] as const;
+
+  switch (command.action) {
+    case "service-identity.register":
+      return JSON.stringify([
+        ...authority,
+        command.identityId,
+        command.workload,
+        command.proofType,
+        command.proofBindingId,
+        command.expiresAt.toISOString(),
+      ]);
+    case "service-identity.revoke":
+      return JSON.stringify([...authority, command.identityId]);
+    case "secret-consumer-grant.create":
+      return JSON.stringify([
+        ...authority,
+        command.grantId,
+        command.secretId,
+        command.serviceIdentityId,
+        command.purpose,
+        [...command.operations],
+        command.notBefore.toISOString(),
+        command.expiresAt.toISOString(),
+      ]);
+    case "secret-consumer-grant.revoke":
+      return JSON.stringify([...authority, command.grantId]);
+    default:
+      return null;
   }
 }
 
