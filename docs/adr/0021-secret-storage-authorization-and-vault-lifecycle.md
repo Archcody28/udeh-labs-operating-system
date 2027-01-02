@@ -680,3 +680,12 @@ Reconciliation workers can extend a lease only while all of the following remain
 Lease durations are bounded to 1–15 minutes, matching the initial claim contract. A successful renewal and its append-only `lease_renewed` audit event commit in one transaction. A stale token, expired lease, or reservation no longer pending produces a zero-row result and no audit event. The renewal migration extends the audit event constraint without weakening the existing append-only triggers or application-role grants.
 
 Real-PostgreSQL integration coverage verifies that the active owner can renew, an unrelated token cannot renew, and an expired owner cannot revive its lease before another claim reclaims it. This remains coordination-only: renewal does not authorize a retry, vault inspection, deletion, revocation, or any change to credential state.
+
+### 15.23 Execution-time reconciliation revalidation (2027-01-02)
+
+The reconciliation repository now exposes a read-only revalidation operation for a claimed reservation. It requires the current claim token and integration ID, then checks that the reservation is still pending, the claim token still matches, and the lease remains unexpired. Within one short database transaction it locks the reservation and reads/locks the current integration row, returning a fresh snapshot rather than relying on the integration state captured when the worker first claimed the item.
+
+If ownership has been lost, the lease has expired, or the reservation is no longer pending, revalidation returns no candidate. If the integration row is missing, the returned snapshot records null integration state and classification becomes superseded. A changed status or version is therefore visible to the caller before it decides whether to attempt normal finalization.
+
+This revalidation is deliberately not a retry authorization or a lock held across provider I/O. State can change after the read transaction ends. Any actual retry must still go through the ordinary finalization path, which obtains a new reservation fencing generation, requests a fresh installation token, and validates the integration again at database commit. Revalidation performs no vault read, write, inspect, deletion, or revocation. PostgreSQL integration coverage changes the integration after the initial claim and verifies that revalidation returns the updated state and classifies it as superseded; a token that does not own the lease returns no candidate.
+
