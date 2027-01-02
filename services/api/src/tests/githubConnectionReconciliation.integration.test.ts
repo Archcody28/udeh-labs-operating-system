@@ -63,6 +63,11 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
       claimB.items[0].organizationId + claimB.items[0].integrationId);
     assert.notEqual(claimA.claimToken, claimB.claimToken);
 
+    // A live owner can renew its lease; renewal is recorded in the same
+    // transaction as the lease extension.
+    assert.equal(await repository.renewClaim(claimA.claimToken, 120_000), 1);
+    assert.equal(await repository.renewClaim(randomUUID(), 120_000), 0);
+
     // Claiming updates updated_at. Staleness is anchored to created_at so a
     // lease must not make an old pending reservation disappear from inventory.
     const inventoryAfterClaim = await repository.listStalePending({
@@ -83,6 +88,13 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
       "UPDATE github_connection_reservations SET reconciliation_claim_token=COALESCE(reconciliation_claim_token, gen_random_uuid()), reconciliation_claimed_at=now()-interval '2 seconds', reconciliation_lease_expires_at=now()-interval '1 second' WHERE organization_id=$1 AND idempotency_key=$2",
       [a.organizationId, a.idempotencyKey],
     );
+    const expiredOwner = await a.pool.query(
+      "SELECT reconciliation_claim_token FROM github_connection_reservations WHERE organization_id=$1 AND idempotency_key=$2",
+      [a.organizationId, a.idempotencyKey],
+    );
+    assert.ok(expiredOwner.rows[0].reconciliation_claim_token);
+    assert.equal(await repository.renewClaim(String(expiredOwner.rows[0].reconciliation_claim_token), 60_000), 0);
+
     const recovered = await repository.claimStalePending({ olderThan: cutoff, limit: 1, leaseMs: 60_000 });
     assert.equal(recovered.items.length, 1);
     assert.equal(recovered.items[0].credentialReference, a.credentialReference);
@@ -110,6 +122,7 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     assert.equal(counts.get("claim_acquired"), 3);
     assert.equal(counts.get("lease_reclaimed"), 1);
     assert.equal(counts.get("claim_released"), 3);
+    assert.equal(counts.get("lease_renewed"), 1);
 
     const summary = await repository.getOperationalSummary({ since: new Date(Date.now() - 60_000) });
     assert.ok(summary.claimAcquired >= 3);
