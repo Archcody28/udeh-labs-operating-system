@@ -7,6 +7,7 @@
  * transaction as the mutation. The runtime application role has no write grant.
  */
 import type { AuthPrincipal } from "./principal.js";
+import { canAdministerServiceIdentity } from "./serviceIdentityControlPlane.js";
 
 export interface ControlPlaneAuditContext {
   organizationId: string;
@@ -136,4 +137,40 @@ export function isValidControlPlaneCommand(command: ServiceIdentityControlComman
     default:
       return false;
   }
+}
+
+
+export type ServiceIdentityControlExecutionResult =
+  | ServiceIdentityControlResult
+  | { status: "denied" }
+  | { status: "invalid-command" };
+
+/**
+ * Authorization and command-shape gate shared by future control-plane adapters.
+ * The injected port remains responsible for atomic database mutation, version
+ * enforcement, idempotency and same-transaction immutable audit persistence.
+ */
+export async function executeServiceIdentityControlCommand(input: {
+  actor: AuthPrincipal | null;
+  command: ServiceIdentityControlCommand;
+  now: Date;
+  port: AuditedServiceIdentityControlPlanePort;
+}): Promise<ServiceIdentityControlExecutionResult> {
+  const { actor, command, now, port } = input;
+  if (!actor || !command || !canAdministerServiceIdentity({
+    actor,
+    organizationId: command.organizationId,
+    action: command.action,
+    now,
+  })) return { status: "denied" };
+
+  if (!isValidControlPlaneCommand(command) ||
+      command.audit.actorId !== actor.subjectId ||
+      command.audit.correlationId !== actor.correlationId ||
+      command.audit.organizationId !== command.organizationId ||
+      command.audit.principalType !== actor.kind) {
+    return { status: "invalid-command" };
+  }
+
+  return port.applyAtomically(command);
 }
