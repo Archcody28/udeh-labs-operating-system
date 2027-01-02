@@ -90,6 +90,52 @@ describe("audited service identity control command contracts", () => {
     }), false);
   });
 
+  it("rejects expired identity registrations and consumer grants before persistence", async () => {
+    let calls = 0;
+    const port = {
+      async applyAtomically() {
+        calls += 1;
+        return { status: "applied" as const, resourceId: "unused", version: 1 };
+      },
+    };
+    const now = new Date("2027-01-02T10:00:00.000Z");
+
+    const expiredIdentity = {
+      ...identityCommand,
+      expiresAt: new Date("2027-01-02T09:59:59.999Z"),
+    };
+    const identityResult = await executeServiceIdentityControlCommand({
+      actor,
+      command: expiredIdentity,
+      now,
+      port,
+    });
+    assert.deepEqual(identityResult, { status: "invalid-command" });
+
+    const expiredGrant: ServiceIdentityControlCommand = {
+      action: "secret-consumer-grant.create",
+      organizationId: "org_a",
+      idempotencyKey: "idem_expired_grant",
+      expectedVersion: 0,
+      grantId: "grant_expired",
+      secretId: "secret_1",
+      serviceIdentityId: "svc_1",
+      purpose: "invoice-processing",
+      operations: ["use"],
+      notBefore: new Date("2027-01-01T00:00:00.000Z"),
+      expiresAt: new Date("2027-01-02T10:00:00.000Z"),
+      audit,
+    };
+    const grantResult = await executeServiceIdentityControlCommand({
+      actor,
+      command: expiredGrant,
+      now,
+      port,
+    });
+    assert.deepEqual(grantResult, { status: "invalid-command" });
+    assert.equal(calls, 0);
+  });
+
   it("rejects missing idempotency, mismatched tenant audit and invalid version", () => {
     assert.equal(isValidControlPlaneCommand({
       ...identityCommand, idempotencyKey: " ",
