@@ -69,6 +69,10 @@ describe("GitHub connection finalization PostgreSQL store", { skip: !hasDb } as 
     assert.equal(first.writeGeneration, 1);
     assert.equal(second.writeGeneration, 2);
 
+    await assert.rejects(
+      () => store.commit({ ...commitInput(input), writeGeneration: first.writeGeneration }),
+      /credential write generation is stale/,
+    );
     const committed = await store.commit({ ...commitInput(input), writeGeneration: second.writeGeneration });
     assert.equal(committed.status, "connected");
     assert.equal(committed.duplicate, false);
