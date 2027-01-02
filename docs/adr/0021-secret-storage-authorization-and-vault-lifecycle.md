@@ -694,3 +694,9 @@ This revalidation is deliberately not a retry authorization or a lock held acros
 The execution-time revalidation integration test now verifies the lease-expiry boundary explicitly. After a worker successfully revalidates its live claim, the test expires that lease directly in PostgreSQL and confirms that the same claim token immediately receives no candidate from a subsequent revalidation call, even before another worker reclaims the reservation.
 
 This is distinct from merely testing an unrelated token: a token that was valid moments earlier must cease to establish ownership when its lease expires. Revalidation therefore requires both current token equality and a lease expiry later than the database's current time on every call. The test does not infer that an expired reservation is safe to retry; the ordinary claim path must issue a new token, and normal finalization must still issue a newer credential-write generation. No vault operation or credential cleanup is performed.
+
+### 15.25 Lease-renewal operational visibility (2027-01-02)
+
+The aggregate reconciliation operational summary now includes the count of successful `lease_renewed` audit events within the requested reporting window. This completes the summary's coverage of the implemented lease lifecycle events: claim acquisition, expired-lease reclamation, claim release, and lease renewal.
+
+The value is aggregate-only and follows the existing time-window semantics. It exposes no tenant, reservation, claim-token, installation, or credential-reference data. The integration test asserts that a successful renewal appears in the summary. This is reporting only; it does not add scheduling, alerting, or authority to retry or alter credentials.
