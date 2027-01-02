@@ -33,8 +33,19 @@ class MemoryFinalizationStore implements GitHubConnectionFinalizationStore {
 
   async reserve(input: GitHubConnectionReservationInput): Promise<GitHubConnectionReservation> {
     const existing = this.reservations.get(input.idempotencyKey);
-    if (existing) return existing;
-    const reservation = { credentialReference: input.proposedCredentialReference, status: "pending" as const };
+    if (existing) {
+      if (existing.status === "pending") {
+        const advanced = { ...existing, writeGeneration: existing.writeGeneration + 1 };
+        this.reservations.set(input.idempotencyKey, advanced);
+        return advanced;
+      }
+      return existing;
+    }
+    const reservation = {
+      credentialReference: input.proposedCredentialReference,
+      writeGeneration: 1,
+      status: "pending" as const,
+    };
     this.reservations.set(input.idempotencyKey, reservation);
     return reservation;
   }
@@ -51,9 +62,13 @@ class MemoryFinalizationStore implements GitHubConnectionFinalizationStore {
       };
     }
     assert.equal(current?.credentialReference, input.credentialReference);
+    if (current?.writeGeneration !== input.writeGeneration) {
+      throw new Error("GitHub credential write generation is stale");
+    }
     this.commits.push(input);
     this.reservations.set(input.idempotencyKey, {
       credentialReference: input.credentialReference,
+      writeGeneration: input.writeGeneration,
       status: "connected",
       accountId: "account-1",
     });
@@ -68,9 +83,11 @@ class MemoryFinalizationStore implements GitHubConnectionFinalizationStore {
 
 function fixture() {
   const store = new MemoryFinalizationStore();
-  const writes: Array<{ reference: string; value: string; expiresAt: Date }> = [];
+  const writes: Array<{ reference: string; generation: number; value: string; expiresAt: Date }> = [];
   const vault: GitHubInstallationCredentialVault = {
-    put: async (reference, value, expiresAt) => { writes.push({ reference, value, expiresAt }); },
+    put: async (reference, generation, value, expiresAt) => {
+      writes.push({ reference, generation, value, expiresAt });
+    },
   };
   let tokenCalls = 0;
   const tokenIssuer = {
@@ -102,6 +119,7 @@ describe("GitHub installation credential handoff", () => {
     assert.equal(result.accountId, "account-1");
     assert.equal(f.writes.length, 1);
     assert.equal(f.writes[0].value, "installation-token-1");
+    assert.equal(f.writes[0].generation, 1);
     assert.equal(f.store.commits[0].credentialReference, f.writes[0].reference);
     assert.equal(JSON.stringify(f.store.commits[0]).includes("installation-token-1"), false);
     assert.equal(JSON.stringify(result).includes("installation-token-1"), false);
@@ -145,6 +163,7 @@ describe("GitHub installation credential handoff", () => {
     assert.equal(result.credentialReference, firstReference);
     assert.equal(f.writes.length, 2);
     assert.equal(f.writes[1].reference, firstReference);
+    assert.equal(f.writes[1].generation, 2);
     assert.equal(f.store.commits.length, 1);
   });
 
