@@ -63,6 +63,16 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
       claimB.items[0].organizationId + claimB.items[0].integrationId);
     assert.notEqual(claimA.claimToken, claimB.claimToken);
 
+    // Claiming updates updated_at. Staleness is anchored to created_at so a
+    // lease must not make an old pending reservation disappear from inventory.
+    const inventoryAfterClaim = await repository.listStalePending({
+      olderThan: cutoff,
+      limit: 10,
+    });
+    assert.equal(inventoryAfterClaim.length, 2);
+    assert.ok(inventoryAfterClaim.some((item) => item.credentialReference === a.credentialReference));
+    assert.ok(inventoryAfterClaim.some((item) => item.credentialReference === b.credentialReference));
+
     const released = await repository.releaseClaim(claimA.claimToken);
     assert.equal(released, 1);
     const next = await repository.claimStalePending({ olderThan: cutoff, limit: 1, leaseMs: 60_000 });
