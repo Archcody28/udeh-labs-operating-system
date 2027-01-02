@@ -26,7 +26,8 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
       );
       const result = await tx.query(
         `SELECT integration_id, actor_id, integration_version, installation_id,
-                credential_reference, status, external_account_id
+                credential_reference, status, external_account_id,
+                credential_write_generation
            FROM github_connection_reservations
           WHERE organization_id=$1 AND idempotency_key=$2
           FOR UPDATE`,
@@ -40,8 +41,25 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
           String(row.installation_id) !== input.installationId) {
         throw new Error("GitHub connection idempotency key binding conflict");
       }
+      let writeGeneration = Number(row.credential_write_generation);
+      if (row.status === "pending") {
+        const advanced = await tx.query(
+          `UPDATE github_connection_reservations
+              SET credential_write_generation = credential_write_generation + 1,
+                  version = version + 1
+            WHERE id=$1 AND status='pending'
+            RETURNING credential_write_generation`,
+          [row.id],
+        );
+        if (advanced.rowCount !== 1) throw new Error("GitHub credential write generation could not be advanced");
+        writeGeneration = Number(advanced.rows[0].credential_write_generation);
+      }
+      if (!Number.isSafeInteger(writeGeneration) || writeGeneration < 1) {
+        throw new Error("GitHub credential write generation is invalid");
+      }
       return {
         credentialReference: String(row.credential_reference),
+        writeGeneration,
         status: row.status as "pending" | "connected",
         ...(row.external_account_id ? { accountId: String(row.external_account_id) } : {}),
       };
@@ -52,7 +70,8 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
     return withTransaction(async (tx) => {
       const reservationResult = await tx.query(
         `SELECT id, credential_reference, status, external_account_id,
-                integration_id, actor_id, integration_version, installation_id
+                integration_id, actor_id, integration_version, installation_id,
+                credential_write_generation
            FROM github_connection_reservations
           WHERE organization_id=$1 AND idempotency_key=$2
           FOR UPDATE`,
@@ -74,6 +93,10 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
           credentialReference: String(reservation.credential_reference),
           duplicate: true,
         };
+      }
+
+      if (Number(reservation.credential_write_generation) !== input.writeGeneration) {
+        throw new Error("GitHub credential write generation is stale");
       }
 
       const integrationResult = await tx.query(
@@ -131,9 +154,10 @@ export class PostgresGitHubConnectionFinalizationStore implements GitHubConnecti
                 reconciliation_claimed_at=NULL,
                 reconciliation_lease_expires_at=NULL,
                 version=version+1, updated_at=now()
-          WHERE id=$1 AND organization_id=$2 AND status='pending'`,
+          WHERE id=$1 AND organization_id=$2 AND status='pending'
+            AND credential_write_generation=$6`,
         [reservation.id, input.organizationId, accountId, input.credentialExpiresAt,
-          JSON.stringify(input.permissions)],
+          JSON.stringify(input.permissions), input.writeGeneration],
       );
 
       const auditContext = {
