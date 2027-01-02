@@ -51,6 +51,7 @@ describe("GitHub connection finalization PostgreSQL store", { skip: !hasDb } as 
         accountType: "Organization",
       },
       credentialReference: input.proposedCredentialReference,
+      writeGeneration: 1,
       credentialExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
       permissions: { contents: "read", metadata: "read" },
     };
@@ -65,8 +66,10 @@ describe("GitHub connection finalization PostgreSQL store", { skip: !hasDb } as 
     const second = await store.reserve({ ...input, proposedCredentialReference: "vaultref:ignored-on-replay" });
     assert.equal(first.status, "pending");
     assert.equal(second.credentialReference, first.credentialReference);
+    assert.equal(first.writeGeneration, 1);
+    assert.equal(second.writeGeneration, 2);
 
-    const committed = await store.commit(commitInput(input));
+    const committed = await store.commit({ ...commitInput(input), writeGeneration: second.writeGeneration });
     assert.equal(committed.status, "connected");
     assert.equal(committed.duplicate, false);
     assert.equal(committed.credentialReference, input.proposedCredentialReference);
@@ -74,7 +77,7 @@ describe("GitHub connection finalization PostgreSQL store", { skip: !hasDb } as 
     const replay = await store.reserve(input);
     assert.equal(replay.status, "connected");
     assert.equal(replay.accountId, committed.accountId);
-    const duplicateCommit = await store.commit(commitInput(input));
+    const duplicateCommit = await store.commit({ ...commitInput(input), writeGeneration: second.writeGeneration });
     assert.equal(duplicateCommit.duplicate, true);
     assert.equal(duplicateCommit.accountId, committed.accountId);
 
