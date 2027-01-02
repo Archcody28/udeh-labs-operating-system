@@ -4,7 +4,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 try {
   const c = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
   console.log("applied migrations: " + c.rows[0].n);
-  if (c.rows[0].n !== 28) {
+  if (c.rows[0].n !== 29) {
     throw new Error("expected 28 migrations");
   }
   const r = await pool.query(
@@ -102,7 +102,21 @@ try {
       !guard.app_can_select || !guard.app_can_insert) {
     throw new Error("GitHub reconciliation audit runtime grants or immutability restrictions missing");
   }
-  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 verified");
+  const fencingMigration = await pool.query(
+    "SELECT 1 FROM schema_migrations WHERE version = '029_github_credential_write_fencing.sql'",
+  );
+  if (fencingMigration.rowCount !== 1) {
+    throw new Error("029_github_credential_write_fencing.sql not applied");
+  }
+  const fencingColumn = await pool.query(
+    `SELECT data_type FROM information_schema.columns
+      WHERE table_name = 'github_connection_reservations'
+        AND column_name = 'credential_write_generation'`,
+  );
+  if (fencingColumn.rowCount !== 1 || fencingColumn.rows[0].data_type !== "bigint") {
+    throw new Error("GitHub credential write fencing generation column missing or invalid");
+  }
+  console.log("migrations 021 + 022 + 023 + 024 + 025 + 026 + 027 + 028 + 029 verified");
 } finally {
   await pool.end();
 }
