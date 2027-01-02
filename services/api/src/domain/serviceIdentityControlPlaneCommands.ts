@@ -125,7 +125,7 @@ export function isValidControlPlaneCommand(command: ServiceIdentityControlComman
     case "secret-consumer-grant.create":
       return command.expectedVersion === 0 && nonblank(command.grantId) &&
         nonblank(command.secretId) && nonblank(command.serviceIdentityId) &&
-        nonblank(command.purpose) && command.operations.length === 1 &&
+        nonblank(command.purpose) && Array.isArray(command.operations) && command.operations.length === 1 &&
         command.operations[0] === "use" && command.notBefore instanceof Date &&
         command.expiresAt instanceof Date &&
         Number.isFinite(command.notBefore.getTime()) &&
