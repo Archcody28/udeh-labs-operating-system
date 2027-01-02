@@ -689,3 +689,8 @@ If ownership has been lost, the lease has expired, or the reservation is no long
 
 This revalidation is deliberately not a retry authorization or a lock held across provider I/O. State can change after the read transaction ends. Any actual retry must still go through the ordinary finalization path, which obtains a new reservation fencing generation, requests a fresh installation token, and validates the integration again at database commit. Revalidation performs no vault read, write, inspect, deletion, or revocation. PostgreSQL integration coverage changes the integration after the initial claim and verifies that revalidation returns the updated state and classifies it as superseded; a token that does not own the lease returns no candidate.
 
+### 15.24 Expired-lease revalidation denial (2027-01-02)
+
+The execution-time revalidation integration test now verifies the lease-expiry boundary explicitly. After a worker successfully revalidates its live claim, the test expires that lease directly in PostgreSQL and confirms that the same claim token immediately receives no candidate from a subsequent revalidation call, even before another worker reclaims the reservation.
+
+This is distinct from merely testing an unrelated token: a token that was valid moments earlier must cease to establish ownership when its lease expires. Revalidation therefore requires both current token equality and a lease expiry later than the database's current time on every call. The test does not infer that an expired reservation is safe to retry; the ordinary claim path must issue a new token, and normal finalization must still issue a newer credential-write generation. No vault operation or credential cleanup is performed.
