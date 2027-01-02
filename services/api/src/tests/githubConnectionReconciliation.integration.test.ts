@@ -128,6 +128,7 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     assert.ok(summary.claimAcquired >= 3);
     assert.ok(summary.leaseReclaimed >= 1);
     assert.ok(summary.claimReleased >= 3);
+    assert.ok(summary.leaseRenewed >= 1);
     assert.ok(summary.pendingReservations >= 2);
     assert.ok(summary.oldestPendingAt);
     assert.equal("credentialReference" in summary, false);
