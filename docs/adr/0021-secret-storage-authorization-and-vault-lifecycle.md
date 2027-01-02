@@ -751,3 +751,11 @@ Deterministic tests cover audit-context derivation from active owner membership,
 
 
 The shared command execution gate now applies the stepped-up owner/admin policy before calling the injected persistence port. It rejects malformed commands and audit-context substitution (actor, organization, principal type, or correlation ID) without invoking the port. Tests verify denied actors and substituted audit identities produce zero adapter calls, while a valid authorized command is passed exactly once. This gate does not implement or simulate database atomicity; those guarantees remain obligations of a future separately privileged adapter.
+
+
+
+### 15.31 Execution-time expiry enforcement for control-plane commands (2027-01-02)
+
+The shared command execution gate now rejects a service-identity registration whose expiry is at or before the authoritative execution time, and rejects a consumer-grant creation whose expiry is at or before that time. This closes the gap between structural timestamp validity and temporal usability: a syntactically valid but already-expired command must not reach a future privileged adapter. Scheduled grants with a future `notBefore` remain valid when their expiry is still in the future. Deterministic tests verify both expired identity and expired grant commands return an invalid-command result and invoke the persistence port zero times.
+
+The execution-time check is an application-layer guard, not a substitute for database constraints or adapter-side validation. A privileged adapter must independently enforce time and version preconditions using a trusted clock at the mutation boundary. No persistence adapter, endpoint, production credential, or write privilege is added.
