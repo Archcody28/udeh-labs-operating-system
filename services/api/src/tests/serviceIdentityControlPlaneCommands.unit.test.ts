@@ -59,7 +59,7 @@ describe("audited service identity control command contracts", () => {
     }), true);
     assert.equal(isValidControlPlaneCommand({
       ...identityCommand, expectedVersion: 1,
-    }), false);
+    } as unknown as ServiceIdentityControlCommand), false);
     assert.equal(isValidControlPlaneCommand({
       action: "secret-consumer-grant.revoke", organizationId: "org_a",
       idempotencyKey: "idem_revoke_2", expectedVersion: 0, grantId: "grant_1", audit,
