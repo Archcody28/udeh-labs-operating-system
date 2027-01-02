@@ -19,8 +19,15 @@ export interface GitHubInstallationTokenIssuer {
 
 /** Production implementations must be backed by the approved secure vault/KMS. */
 export interface GitHubInstallationCredentialVault {
-  /** Must atomically replace the value at the same reference on a safe retry. */
-  put(reference: string, value: string, expiresAt: Date): Promise<void>;
+  /**
+   * Atomically accept only a generation greater than the generation currently
+   * stored for this reference. Repeating the same generation is idempotent only
+   * for the exact same value and expiry; a different payload at that generation
+   * must be rejected. Older generations must never overwrite newer ones.
+   *
+   * This check must be enforced by the vault itself, not by the caller.
+   */
+  put(reference: string, generation: number, value: string, expiresAt: Date): Promise<void>;
 }
 
 export interface GitHubConnectionReservationInput {
@@ -35,6 +42,8 @@ export interface GitHubConnectionReservationInput {
 
 export interface GitHubConnectionReservation {
   credentialReference: string;
+  /** Monotonically increasing fencing generation issued by the reservation store. */
+  writeGeneration: number;
   status: "pending" | "connected";
   accountId?: string;
 }
@@ -47,6 +56,7 @@ export interface GitHubConnectionCommitInput {
   integrationVersion: number;
   installation: GitHubInstallationCallbackResult["installation"];
   credentialReference: string;
+  writeGeneration: number;
   credentialExpiresAt: Date;
   permissions: Readonly<Record<string, string>>;
 }
@@ -131,6 +141,9 @@ export class GitHubInstallationFinalizer {
     if (!reservation.credentialReference) {
       throw new ConflictError("GitHub connection reservation has no credential reference");
     }
+    if (!Number.isSafeInteger(reservation.writeGeneration) || reservation.writeGeneration < 1) {
+      throw new ConflictError("GitHub connection reservation has no valid credential write generation");
+    }
     if (reservation.status === "connected") {
       if (!reservation.accountId) throw new ConflictError("connected GitHub reservation has no account identity");
       return {
@@ -151,7 +164,12 @@ export class GitHubInstallationFinalizer {
     // commit intentionally leaves the reservation + secret for safe retry.
     // Never revoke here: a database commit may have succeeded despite a lost
     // connection/response. A reconciler can later clean abandoned reservations.
-    await this.vault.put(reservation.credentialReference, token.value, token.expiresAt);
+    await this.vault.put(
+      reservation.credentialReference,
+      reservation.writeGeneration,
+      token.value,
+      token.expiresAt,
+    );
 
     const committed = await this.store.commit({
       idempotencyKey,
@@ -161,6 +179,7 @@ export class GitHubInstallationFinalizer {
       integrationVersion,
       installation,
       credentialReference: reservation.credentialReference,
+      writeGeneration: reservation.writeGeneration,
       credentialExpiresAt: token.expiresAt,
       permissions: token.permissions ?? {},
     });
