@@ -733,3 +733,9 @@ The repository performs no writes and returns no secret material. Integration co
 
 No service-proof verifier, provisioning or revocation control plane, KMS adapter, plaintext retrieval, or production credential activation is introduced by this step. Runtime application permissions remain SELECT-only, and production secret-use remains disabled.
 
+
+### 15.29 Provider-neutral control-plane authorization policy (2027-01-02)
+
+A provider-neutral policy now defines who may administer service identities and secret-consumer grants. Registration, revocation, grant creation, and grant revocation are restricted to an authenticated human principal with stepped-up assurance and an active owner or admin membership in the exact target organization. Agent and system principals, missing or anonymous actors, ordinary password-only sessions, non-admin roles, suspended/removed memberships, cross-organization membership, and malformed request context are denied. Deterministic tests cover each action and these denial boundaries.
+
+This policy is not an administrative endpoint, a persistence adapter, or a grant to the runtime database role. It does not provision identities, mutate grants, create audit events, or grant secret-use authority. The database runtime role remains SELECT-only on service identity, managed-secret, and consumer-grant metadata. A future control plane must use a separately provisioned privileged database identity or narrowly scoped audited procedure, enforce optimistic version preconditions, append immutable audit events in the same transaction as each mutation, and bind every mutation to the authenticated actor and organization. That privileged identity, hosting boundary, and credential provisioning mechanism remain unresolved; no credentials or plaintext fallback are introduced here.
