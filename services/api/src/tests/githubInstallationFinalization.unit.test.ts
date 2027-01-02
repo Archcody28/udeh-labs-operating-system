@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ConflictError, ValidationError } from "../domain/errors.js";
+import { GitHubVaultWriteError } from "../domain/githubInstallationFinalization.js";
 import {
   GitHubInstallationFinalizer,
   githubConnectionIdempotencyKey,
@@ -182,6 +183,58 @@ describe("GitHub installation credential handoff", () => {
     );
     await assert.rejects(() => finalizer.finalize(callback), /vault unavailable/);
     assert.equal(f.store.commits.length, 0);
+  });
+
+  it("does not commit an ambiguous vault write and safely retries with a newer generation", async () => {
+    const f = fixture();
+    let highestGeneration = 0;
+    let storedValue = "";
+    let firstWrite = true;
+    const ambiguousVault: GitHubInstallationCredentialVault = {
+      put: async (_reference, generation, value) => {
+        if (generation < highestGeneration) {
+          throw new GitHubVaultWriteError("rejected");
+        }
+        if (generation === highestGeneration && storedValue !== value) {
+          throw new GitHubVaultWriteError("rejected");
+        }
+        highestGeneration = generation;
+        storedValue = value;
+        if (firstWrite) {
+          firstWrite = false;
+          throw new GitHubVaultWriteError("unknown");
+        }
+      },
+    };
+    let tokenNumber = 0;
+    const finalizer = new GitHubInstallationFinalizer(
+      f.store,
+      ambiguousVault,
+      {
+        createInstallationToken: async () => ({
+          value: `ambiguous-token-${++tokenNumber}`,
+          expiresAt: new Date("2027-01-01T01:00:00.000Z"),
+          permissions: { contents: "read" },
+        }),
+      },
+      () => "vaultref:ambiguous-write",
+      () => Date.parse("2027-01-01T00:00:00.000Z"),
+    );
+
+    await assert.rejects(
+      () => finalizer.finalize(callback),
+      (error: unknown) => error instanceof GitHubVaultWriteError && error.outcome === "unknown",
+    );
+    assert.equal(f.store.commits.length, 0);
+    assert.equal(highestGeneration, 1);
+    assert.equal(storedValue, "ambiguous-token-1");
+
+    const result = await finalizer.finalize(callback);
+    assert.equal(result.status, "connected");
+    assert.equal(f.store.commits.length, 1);
+    assert.equal(f.store.commits[0].writeGeneration, 2);
+    assert.equal(highestGeneration, 2);
+    assert.equal(storedValue, "ambiguous-token-2");
   });
 
   it("rejects invalid token expiry before vault or database writes", async () => {
