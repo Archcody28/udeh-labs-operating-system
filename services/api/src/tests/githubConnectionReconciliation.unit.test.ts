@@ -28,8 +28,10 @@ describe("GitHub pending reservation reconciliation planning", () => {
   it("classifies a matching pending integration as retryable", () => {
     const item = classifyGitHubPendingReservation(snapshot());
     assert.equal(item.disposition, "retryable");
-    assert.match(item.reason, /retry finalization/);
+    assert.match(item.reason, /newer fencing generation/);
     assert.equal(item.credentialReference, "vaultref:github:opaque");
+    assert.equal(item.credentialState, "unknown");
+    assert.equal(item.automaticCleanupAllowed, false);
   });
 
   it("classifies changed, connected, missing, or wrong-kind integrations as superseded", () => {
@@ -40,7 +42,10 @@ describe("GitHub pending reservation reconciliation planning", () => {
       snapshot({ integrationStatus: null, currentIntegrationVersion: null }),
     ];
     for (const row of variants) {
-      assert.equal(classifyGitHubPendingReservation(row).disposition, "superseded");
+      const item = classifyGitHubPendingReservation(row);
+      assert.equal(item.disposition, "superseded");
+      assert.equal(item.credentialState, "unknown");
+      assert.equal(item.automaticCleanupAllowed, false);
     }
   });
 
@@ -50,6 +55,8 @@ describe("GitHub pending reservation reconciliation planning", () => {
     assert.deepEqual(plan.map((item) => item.disposition), ["retryable", "superseded"]);
     assert.equal(JSON.stringify(plan).includes("installation-token"), false);
     assert.equal(JSON.stringify(plan).includes("private-key"), false);
+    assert.ok(plan.every((item) => item.credentialState === "unknown"));
+    assert.ok(plan.every((item) => item.automaticCleanupAllowed === false));
     assert.equal(rows[0].integrationStatus, "pending");
   });
 });
