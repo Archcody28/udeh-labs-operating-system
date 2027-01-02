@@ -142,7 +142,7 @@ describe("service identity control command execution gate", () => {
       port: { async applyAtomically(command) {
         calls += 1;
         assert.equal(command, identityCommand);
-        return { status: "applied", resourceId: command.identityId, version: 1 };
+        return { status: "applied", resourceId: "svc_1", version: 1 };
       } },
     });
     assert.deepEqual(result, { status: "applied", resourceId: "svc_1", version: 1 });
