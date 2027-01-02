@@ -198,6 +198,57 @@ describe("GitHub installation credential handoff", () => {
     assert.equal(f.store.commits.length, 0);
   });
 
+  it("rejects a delayed stale vault write after a newer finalizer wins", async () => {
+    const store = new MemoryFinalizationStore();
+    let signalFirstPut: () => void = () => {};
+    let releaseFirstPut: () => void = () => {};
+    const firstPutEntered = new Promise<void>((resolve) => { signalFirstPut = resolve; });
+    const firstPutGate = new Promise<void>((resolve) => { releaseFirstPut = resolve; });
+    let highestGeneration = 0;
+    let storedValue = "";
+    const vault: GitHubInstallationCredentialVault = {
+      put: async (_reference, generation, value) => {
+        if (generation === 1) {
+          signalFirstPut();
+          await firstPutGate;
+        }
+        if (generation < highestGeneration) {
+          throw new Error("stale vault write generation");
+        }
+        if (generation === highestGeneration && storedValue !== value) {
+          throw new Error("conflicting payload for vault write generation");
+        }
+        highestGeneration = generation;
+        storedValue = value;
+      },
+    };
+    let tokenNumber = 0;
+    const tokenIssuer = {
+      createInstallationToken: async () => ({
+        value: `fenced-token-${++tokenNumber}`,
+        expiresAt: new Date("2027-01-01T01:00:00.000Z"),
+        permissions: { contents: "read" },
+      }),
+    };
+    const createFinalizer = () => new GitHubInstallationFinalizer(
+      store, vault, tokenIssuer, () => "vaultref:fenced-race",
+      () => Date.parse("2027-01-01T00:00:00.000Z"),
+    );
+
+    const staleAttempt = createFinalizer().finalize(callback);
+    await firstPutEntered;
+    const winningAttempt = await createFinalizer().finalize(callback);
+    assert.equal(winningAttempt.duplicate, false);
+    assert.equal(highestGeneration, 2);
+    assert.equal(storedValue, "fenced-token-2");
+
+    releaseFirstPut();
+    await assert.rejects(() => staleAttempt, /stale vault write generation/);
+    assert.equal(storedValue, "fenced-token-2");
+    assert.equal(store.commits.length, 1);
+    assert.equal(store.commits[0].writeGeneration, 2);
+  });
+
   it("rejects incomplete validated installation identity", async () => {
     const f = fixture();
     const invalid = {
