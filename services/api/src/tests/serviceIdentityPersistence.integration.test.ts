@@ -152,7 +152,25 @@ describe("service identity and secret consumer grant persistence (PostgreSQL)", 
     const now = new Date();
     const snapshot = await repository.loadSnapshot({ verifiedIdentity, request, now });
     assert.ok(snapshot);
+    assert.equal(snapshot.secret.id, secretResult.rows[0].id);
+    assert.equal(snapshot.secret.organizationId, org.id);
+    assert.equal(snapshot.secret.status, "active");
+    assert.equal(snapshot.secret.version, 1);
     assert.equal(isSecretUseAuthorized({ service: snapshot.service, grant: snapshot.grant, request, now }), true);
+
+    await pool.query(
+      "UPDATE service_identities SET status='revoked', version=version+1 WHERE organization_id=$1 AND id=$2",
+      [org.id, serviceResult.rows[0].id],
+    );
+    const revokedIdentity = await repository.loadSnapshot({ verifiedIdentity, request, now });
+    assert.ok(revokedIdentity);
+    assert.equal(isSecretUseAuthorized({
+      service: revokedIdentity.service, grant: revokedIdentity.grant, request, now,
+    }), false);
+    await pool.query(
+      "UPDATE service_identities SET status='active', version=version+1 WHERE organization_id=$1 AND id=$2",
+      [org.id, serviceResult.rows[0].id],
+    );
 
     const wrongTenant = await repository.loadSnapshot({
       verifiedIdentity: {
