@@ -645,3 +645,18 @@ The suite verifies:
 - a fresh adapter instance observes the same generation and payload, and still rejects an older generation after reopening.
 
 The current registration uses a deterministic in-memory reference adapter solely to exercise the reusable test runner. It does **not** demonstrate durable persistence or prove a production provider's atomicity. Future provider adapters must register the same suite against an isolated provider test account and durable backing store. Their test-only inspection mechanism must not become a production plaintext-read API. The adapter's conditional generation check must be enforced atomically by the provider, not by a process-local mutex or a read-then-write sequence. Production approval additionally requires provider-specific evidence for atomic compare-and-set behavior, durability across independent adapter instances/processes, and safe handling of provider timeouts with unknown write outcomes.
+
+
+### 15.20 Ambiguous vault-write outcomes and retry recovery (2027-01-02)
+
+The vault port now distinguishes a definite provider rejection from an unknown write outcome through the provider-neutral `GitHubVaultWriteError` contract:
+
+- `rejected` is reserved for cases where the adapter can establish that the provider did not apply the write.
+- `unknown` covers timeouts, connection loss, and lost responses where the provider may already have committed the write.
+- Neither outcome permits the finalizer to continue to the PostgreSQL commit. The finalizer does not interpret an exception as proof that the secret is absent and does not attempt compensating deletion.
+- A subsequent finalization retry obtains a newer reservation generation and a fresh installation token. The vault must atomically fence delayed writes from earlier generations. If the original write had succeeded despite its lost response, the newer generation safely replaces it; if the old write is still in flight, it must be rejected when it arrives after the newer generation.
+- A database commit error remains similarly ambiguous: the caller must not delete the vault entry. A retry first re-reads reservation state; a committed reservation returns the existing connection, while a still-pending reservation advances its generation before another vault write.
+
+A deterministic unit test simulates a provider that persists generation 1 and then returns an unknown outcome. It verifies that no database commit occurs, that retry uses generation 2 and a fresh token, and that only generation 2 is subsequently committed. This tests the caller's recovery contract; it does not prove any real provider's atomic fencing or durability.
+
+Provider adapters must preserve the distinction where their APIs allow it and must never label an uncertain result as a definite rejection. If a provider cannot reliably classify the outcome, it must report `unknown`. No automatic in-process retry is performed because retrying with the same token/generation after an uncertain response is not required for recovery and may obscure the authoritative reservation generation. Production activation remains blocked pending provider selection, provider-backed conformance tests across independent processes, and approved hosting/KMS identity and key provisioning.
