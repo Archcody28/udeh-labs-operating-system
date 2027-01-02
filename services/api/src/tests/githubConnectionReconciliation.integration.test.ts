@@ -202,7 +202,8 @@ describe("GitHub reservation reconciliation leases (PostgreSQL)", { skip: !hasDb
     // even if no replacement worker has reclaimed the lease yet.
     await created.pool.query(
       `UPDATE github_connection_reservations
-          SET reconciliation_lease_expires_at=now()-interval '1 second'
+          SET reconciliation_claimed_at=now()-interval '2 seconds',
+              reconciliation_lease_expires_at=now()-interval '1 second'
         WHERE integration_id=$1 AND reconciliation_claim_token=$2`,
       [created.integrationId, claim.claimToken],
     );
