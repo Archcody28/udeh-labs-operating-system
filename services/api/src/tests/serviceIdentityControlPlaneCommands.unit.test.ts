@@ -4,6 +4,7 @@ import type { AuthPrincipal } from "../domain/principal.js";
 import {
   controlPlaneAuditContext,
   isValidControlPlaneCommand,
+  canonicalServiceIdentityControlCommand,
   executeServiceIdentityControlCommand,
   type ServiceIdentityControlCommand,
 } from "../domain/serviceIdentityControlPlaneCommands.js";
@@ -134,6 +135,31 @@ describe("audited service identity control command contracts", () => {
     });
     assert.deepEqual(grantResult, { status: "invalid-command" });
     assert.equal(calls, 0);
+  });
+
+  it("produces stable idempotency input while binding every mutation field and actor", () => {
+    const canonical = canonicalServiceIdentityControlCommand(identityCommand);
+    assert.equal(typeof canonical, "string");
+    assert.equal(canonicalServiceIdentityControlCommand({
+      ...identityCommand,
+      audit: { ...audit, correlationId: "corr_retry_2" },
+    }), canonical);
+    assert.notEqual(canonicalServiceIdentityControlCommand({
+      ...identityCommand,
+      workload: "different-worker",
+    }), canonical);
+    assert.notEqual(canonicalServiceIdentityControlCommand({
+      ...identityCommand,
+      audit: { ...audit, actorId: "different_user" },
+    }), canonical);
+    assert.notEqual(canonicalServiceIdentityControlCommand({
+      ...identityCommand,
+      expectedVersion: 1,
+    } as unknown as ServiceIdentityControlCommand), canonical);
+    assert.equal(canonicalServiceIdentityControlCommand({
+      ...identityCommand,
+      expiresAt: new Date(Number.NaN),
+    } as unknown as ServiceIdentityControlCommand), null);
   });
 
   it("rejects missing idempotency, mismatched tenant audit and invalid version", () => {
