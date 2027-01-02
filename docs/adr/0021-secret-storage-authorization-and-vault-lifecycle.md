@@ -773,3 +773,10 @@ The port result contract distinguishes a newly applied command from an idempoten
 The domain now derives a lowercase hexadecimal SHA-256 fingerprint from the exact UTF-8 bytes of the canonical command representation. Invalid commands return no digest. A fixed test vector verifies the byte representation and digest, while additional tests verify correlation-independent retry stability, mutation sensitivity, and invalid-command rejection.
 
 This is a deterministic domain primitive only. It does not store or reserve idempotency keys, provide replay concurrency control, persist results, or establish database atomicity. A future adapter must still scope and compare the digest within its organization/action/idempotency-key transaction and preserve the original audit event on replay. No persistence adapter, endpoint, write privilege, production credential, or activation is introduced.
+
+
+### 15.34 Complete command-action digest coverage (2027-01-02)
+
+Deterministic tests now exercise canonicalization and SHA-256 fingerprinting for all four administrative command variants: service-identity registration, service-identity revocation, consumer-grant creation, and consumer-grant revocation. The tests verify distinct action representations, valid 64-character lowercase hexadecimal digests, and stable retry fingerprints when only the idempotency lookup key or correlation ID changes. They also verify representative action-specific mutation fields change the digest, including identity and grant identifiers, grant purpose, and grant validity start time.
+
+This coverage validates the domain representation only. It does not implement key reservation, concurrent replay arbitration, result persistence, privileged mutation, or same-transaction audit. Those remain mandatory adapter responsibilities and are not enabled by this change.
